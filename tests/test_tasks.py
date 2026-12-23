@@ -798,9 +798,9 @@ def page() -> None:
     first = taskrunner.TaskSession.FIRST
     session.permission_requested.emit(first + 1, "mcp__piu__run_steps", "Fazer em sequência:\n1. teclar enter")
     pump()
-    text = window.approval_text.text()
+    text = window.approval_said()
     check("o pedido de aprovação diz que é da tarefa, e não oferece “Sempre”",
-          window.pages.currentIndex() == companion.PAGE_CHAT and "A tarefa “Relatório &lt;b&gt;da" in text and not window.btn_always.isVisible(), text)
+          window.pages.currentIndex() == companion.PAGE_CHAT and "A tarefa “Relatório <b>da" in text and not window.btn_always.isVisible(), text)
     shot("aprovar")
     chat.permission_requested.emit(1, "Bash", "Executar")
     window._decide(True)

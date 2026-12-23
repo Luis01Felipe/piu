@@ -11,13 +11,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from PySide6.QtCore import QFileInfo, Qt, QTimer, Signal
-from PySide6.QtWidgets import (
-    QFileIconProvider, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QToolButton, QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import QFileIconProvider, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget
 
 from . import places, shortcuts, tasks, ui, uia
 from .mcppage import _drop
 from .richtext import ReplyText
+from .widgets import Button, ClickFrame, FieldBox, Scroll, Switch, plain
 
 ICONS = {"manual": "hand", "message": "chat", "change": "hidden"}  # as outras têm hora: relógio
 SHORT = {"manual": "Quando eu mandar", "message": "Chegar mensagem", "change": "Algo mudar"}
@@ -47,9 +46,9 @@ def headline(text: str) -> tuple[str, str]:
     """A primeira linha com algo escrito, sem as marcas de formatação, e o resto do texto."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        plain = re.sub(r"[*`]|^[#>\s-]+", "", line).strip()
-        if plain:
-            return plain, "\n".join(lines[i + 1:]).strip()
+        said = re.sub(r"[*`]|^[#>\s-]+", "", line).strip()
+        if said:
+            return said, "\n".join(lines[i + 1:]).strip()
     return "", ""
 
 
@@ -58,32 +57,23 @@ class TaskPage(QWidget):
 
     looked = Signal(object)  # os lugares abertos agora
 
-    def __init__(self, owner, switch_cls, click_cls, flow_cls, elide_cls) -> None:
+    INDENT = 10  # o texto solto se alinha com o de dentro das linhas e dos campos
+
+    def __init__(self, owner, flow_cls, elide_cls) -> None:
         super().__init__()
         self.owner, self.runner = owner, owner.tasks
-        self._switch, self._click, self._flow, self._elide = switch_cls, click_cls, flow_cls, elide_cls
+        self._flow, self._elide = flow_cls, elide_cls
+        self._heading: tuple[str, object] = ("Tarefas", None)
         self.view, self.task_id = "list", ""
         self.draft: tasks.Task | None = None  # o que está no formulário
         self._opened: set[float] = set()  # execuções com o texto aberto
         S = owner.S
-        self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.setSpacing(S(8))
-        self.head = QVBoxLayout()
-        self.box.addLayout(self.head)
-        self.scroll = QScrollArea()
-        self.scroll.setObjectName("chatview")
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.viewport().setAutoFillBackground(False)
-        body = QWidget()
-        body.setObjectName("listbody")
-        self.column = QVBoxLayout(body)
-        self.column.setContentsMargins(0, 0, S(8), S(4))
-        self.column.setSpacing(S(8))
-        self.scroll.setWidget(body)
-        self.box.addWidget(self.scroll, 1)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        self.scroll = Scroll(gap=6)
+        self.column = self.scroll.column
+        self._pad = S(self.INDENT)
+        box.addWidget(self.scroll, 1)
         self.looked.connect(self._show_looked)
         self.eyes = self.runner.watcher.eyes or places.Eyes()
         self.places: list[places.Place] | None = None  # o que está aberto; None = ainda procurando
@@ -93,53 +83,84 @@ class TaskPage(QWidget):
         self._again.timeout.connect(self.look)
 
     # ---------------------------------------------------------------- peças
-    def _clear(self, title: str, back) -> QHBoxLayout:
-        for layout in (self.head, self.column):
-            while layout.count():
-                _drop(layout.takeAt(0))
-        header = self.owner._page_header(title, back)
-        self.head.addLayout(header)
-        return header
+    def _clear(self, title: str, back) -> None:
+        """Esvazia a página para outra vista. O título e o Voltar dela vão para o cabeçalho do painel."""
+        while self.column.count():
+            _drop(self.column.takeAt(0))
+        self._heading = title, back
+        self._head()
+
+    def _head(self) -> None:
+        if self.owner.pages.currentWidget() is self:
+            self.owner.set_heading(*self._heading)
+
+    def keep(self) -> dict:
+        """O que está aberto e o que está sendo escrito, para a página refeita noutro tamanho."""
+        state = {"view": self.view, "task": self.task_id, "opened": set(self._opened)}
+        if self.view == "form" and self.draft is not None:
+            state |= {"draft": self._read(), "new": self._new}
+        return state
+
+    def restore(self, state: dict) -> None:
+        self.view, self.task_id, self._opened = state["view"], state["task"], state["opened"]
+        if "draft" in state:
+            self._form(state["draft"], state["new"])
+
+    def set_width(self) -> None:
+        """O painel mudou de largura: o resultado aberto acompanha."""
+        for reply in self.findChildren(ReplyText):
+            reply.set_width(self._room())
+
+    def _room(self) -> int:
+        return self.owner.view.content_width - 2 * self._pad
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self.view == "form" and self.draft is not None and self.draft.event:
+            self._again.start()
+            self.look()
 
     def _text(self, text: str, name: str = "note", into=None) -> QLabel:
-        label = QLabel(text)
-        label.setTextFormat(Qt.TextFormat.PlainText)  # nome, pedido e resultado podem ter sinais de HTML
-        label.setObjectName(name)
+        label = plain(text, name)  # nome, pedido e resultado podem ter sinais de HTML
         label.setWordWrap(True)
+        if into is None:
+            label.setContentsMargins(self._pad, 0, self._pad, 0)
         (into or self.column).addWidget(label)
         return label
 
     def _section(self, text: str) -> None:
         label = self._text(text, "section")
-        label.setContentsMargins(0, self.owner.S(6), 0, 0)
+        label.setContentsMargins(self._pad, self.owner.S(10), 0, 0)
 
     def _option(self, text: str, sub: str, on: bool, slot) -> QWidget:
         """Uma linha com chave, para o que se liga e desliga."""
         S = self.owner.S
-        row = self._click()
+        row = ClickFrame()
+        row.setObjectName("optrow")
+        row.setAccessibleName(text)
         line = QHBoxLayout(row)
-        line.setContentsMargins(0, S(5), S(2), S(5))
-        line.setSpacing(S(10))
+        line.setContentsMargins(self._pad, S(7), self._pad, S(7))
+        line.setSpacing(S(12))
         texts = QVBoxLayout()
-        texts.setSpacing(1)
+        texts.setSpacing(S(1))
         self._text(text, "itemtitle", texts)
         if sub:
             self._text(sub, "note", texts)
         line.addLayout(texts, 1)
-        switch = self._switch(on, self.owner.k)
+        switch = Switch(on, self.owner.k)
         line.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
         row.clicked.connect(lambda: slot(not switch.on))
         row.switch = switch
         self.column.addWidget(row)
         return row
 
-    def _choices(self, options: list[tuple[str, object]], current, slot) -> dict[object, QToolButton]:
+    def _choices(self, options: list[tuple[str, object]], current, slot) -> dict[object, Button]:
         holder = QWidget()
         flow = self._flow(holder, self.owner.S(5))
         flow.setContentsMargins(0, 0, 0, 0)
         buttons = {}
         for caption, value in options:
-            button = self.owner._text_button(caption, "seg", lambda value=value: slot(value))
+            button = self.owner._text_button(caption, "pill", lambda value=value: slot(value))
             button.setProperty("current", "true" if value == current else "false")
             flow.addWidget(button)
             buttons[value] = button
@@ -163,6 +184,7 @@ class TaskPage(QWidget):
     def refresh(self) -> None:
         """Desenha de novo a vista aberta. O formulário fica como está: alguém pode estar escrevendo nele."""
         if self.view == "form" and self.column.count():
+            self._head()
             return
         at = self.scroll.verticalScrollBar().value()
         if self.view == "task" and self.runner.store.get(self.task_id) is not None:
@@ -174,13 +196,21 @@ class TaskPage(QWidget):
     def show_list(self) -> None:
         self.view, self.task_id = "list", ""
         found = self.runner.store.all()
-        header = self._clear("Tarefas", None)
-        header.addWidget(self.owner._text_button("Nova tarefa", "primary", self.new_task))
+        S = self.owner.S
+        self._clear("Tarefas", None)
         self._text("O Piu faz sozinho o que você deixar aqui, num horário ou quando algo acontece num programa.")
-        if any(task.on and task.when != "manual" for task in found):
-            self._awake()
+        self.column.addSpacing(S(2))
+        line = QHBoxLayout()
+        line.setContentsMargins(self._pad, 0, 0, 0)
+        line.addWidget(self.owner._text_button("Nova tarefa", "primary", self.new_task))
+        line.addStretch(1)
+        self.column.addLayout(line)
+        self.column.addSpacing(S(6))
         for task in found:
             self.column.addWidget(self._row(task))
+        if any(task.on and task.when != "manual" for task in found):
+            self.column.addSpacing(S(6))
+            self._awake()
         if not found:
             self._section("Para começar")
             for idea in IDEAS:
@@ -190,11 +220,11 @@ class TaskPage(QWidget):
     def _awake(self) -> None:
         """As tarefas só rodam com o mascote aberto e o computador acordado: o que resolve isso fica à mão."""
         frame = QFrame()
-        frame.setObjectName("composer")
+        frame.setObjectName("card")
         outer, self.column = self.column, QVBoxLayout(frame)
         S = self.owner.S
-        self.column.setContentsMargins(S(12), S(10), S(10), S(6))
-        self.column.setSpacing(0)
+        self.column.setContentsMargins(0, S(10), 0, S(4))
+        self.column.setSpacing(S(4))
         self._text("As tarefas só rodam com o Piu aberto e o computador acordado.")
         self._option("Manter o computador acordado", "", self.owner.settings.tasks_awake, self.owner.set_awake)
         startup = shortcuts.exists("startup")
@@ -214,9 +244,10 @@ class TaskPage(QWidget):
 
     def _row(self, task: tasks.Task) -> QWidget:
         S, now = self.owner.S, datetime.now()
-        item = self._click()
+        item = ClickFrame()
         item.setObjectName("chatitem")
         item.setProperty("task", task.id)
+        item.setAccessibleName(task.name)
         row = QHBoxLayout(item)
         row.setContentsMargins(S(10), S(8), S(8), S(8))
         row.setSpacing(S(10))
@@ -241,10 +272,12 @@ class TaskPage(QWidget):
         last.setObjectName("itemnow" if task.running else "itemdate")
         texts.addWidget(last)
         row.addLayout(texts, 1)
-        toggle = self._click()
+        toggle = ClickFrame()
+        toggle.setObjectName("toggle")
+        toggle.setAccessibleName(f"{'Desligar' if task.on else 'Ligar'} {task.name}")
         inner = QVBoxLayout(toggle)
         inner.setContentsMargins(S(6), S(8), S(4), S(8))
-        inner.addWidget(self._switch(task.on, self.owner.k))
+        inner.addWidget(Switch(task.on, self.owner.k))
         toggle.clicked.connect(lambda: self.switch(task.id, not task.on))
         self.owner.tips.attach(toggle, "Desligar" if task.on else "Ligar")
         row.addWidget(toggle, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -253,8 +286,9 @@ class TaskPage(QWidget):
 
     def _idea(self, idea: tasks.Task) -> QWidget:
         S = self.owner.S
-        item = self._click()
+        item = ClickFrame()
         item.setObjectName("chatitem")
+        item.setAccessibleName(idea.name)
         row = QHBoxLayout(item)
         row.setContentsMargins(S(10), S(8), S(8), S(8))
         row.setSpacing(S(10))
@@ -278,14 +312,15 @@ class TaskPage(QWidget):
         self.view, self.task_id = "task", task_id
         S, now = self.owner.S, datetime.now()
         self._clear("Tarefa", self.show_list)
-        name = self._text(task.name, "hello")
-        name.setStyleSheet(f"font-size: {S(19)}px;")
+        self._text(task.name, "taskname")
         when = tasks.spoken_when(task) + "."
         if task.on and task.next:
             when += f" Próxima: {tasks.moment(task.next, now)}."
         self._text(when)
 
+        self.column.addSpacing(S(4))
         actions = QHBoxLayout()
+        actions.setContentsMargins(self._pad, 0, S(6), 0)
         actions.setSpacing(S(6))
         text_button = self.owner._text_button
         if task.running:
@@ -294,12 +329,13 @@ class TaskPage(QWidget):
             actions.addWidget(text_button("Rodar agora", "primary", lambda: self.owner._tell(self.runner.run_now(task.id))))
         actions.addWidget(text_button("Editar", "ghost", lambda: self.edit(task.id)))
         actions.addStretch(1)
-        self.btn_delete = self.owner._icon_button("trash", "Apagar esta tarefa", None, 15, ui.FAINT)
+        self.btn_delete = self.owner._icon_button("trash", "Apagar esta tarefa", None, 16, ui.FAINT)
         self.btn_delete.clicked.connect(lambda _checked=False: self.owner._confirm(
             self.btn_delete, f"Apagar “{uia.shorten(task.name, 28)}”?",
             "O pedido e os resultados guardados se perdem.", "Manter", "Apagar", lambda: self.delete(task.id), above=False))
         actions.addWidget(self.btn_delete)
         self.column.addLayout(actions)
+        self.column.addSpacing(S(4))
 
         if task.running:
             self._live()
@@ -332,43 +368,63 @@ class TaskPage(QWidget):
         for step in self.runner.steps[-4:] or ["Começando…"]:
             line = self._elide(step.splitlines()[0])
             line.setObjectName("itemdate")
+            line.setContentsMargins(self._pad, 0, self._pad, 0)
             self.column.addWidget(line)
 
     def _run(self, task: tasks.Task, run: dict) -> QWidget:
+        """Uma execução. A linha de cima abre e fecha; o texto fica fora dela, para se poder selecionar."""
         S, opened = self.owner.S, run["at"] in self._opened
-        item = self._click()
-        item.setObjectName("chatitem")
-        item.setProperty("current", "true" if opened else "false")
+        item = QWidget()
         box = QVBoxLayout(item)
-        box.setContentsMargins(S(10), S(8), S(10), S(8))
+        box.setContentsMargins(0, 0, 0, S(6) if opened else 0)
         box.setSpacing(S(4))
-        head = QHBoxLayout()
+        head = ClickFrame()
+        head.setObjectName("chatitem")
+        line = QHBoxLayout(head)
+        line.setContentsMargins(self._pad, S(7), self._pad, S(7))
+        line.setSpacing(S(10))
+        texts = QVBoxLayout()
+        texts.setSpacing(S(1))
         said, rest = headline(run["text"])
         said = said or GREETING.get(run["state"], "")
+        head.setAccessibleName(said)
         if opened:
-            self._text(said, "itemtitle", head)
-            head.setStretch(0, 1)
+            self._text(said, "itemtitle", texts)
         else:
             title = self._elide(said)
             title.setObjectName("itemtitle")
-            head.addWidget(title, 1)
-        date = QLabel(tasks.moment(run["at"], datetime.now()))
-        date.setObjectName("itemdate")
-        if run["state"] != "ok":
-            date.setText(f"{GREETING.get(run['state'], '')}, {date.text()}")
-            date.setStyleSheet(f"color: {ui.DANGER if run['state'] == 'error' else ui.MUTED};")
-        head.addWidget(date, 0, Qt.AlignmentFlag.AlignTop)
-        box.addLayout(head)
+            texts.addWidget(title)
+        when = tasks.moment(run["at"], datetime.now())
+        date = plain(when if run["state"] == "ok" else f"{GREETING.get(run['state'], '')}, {when}", "itemdate")
+        if run["state"] == "error":
+            date.setObjectName("error")
+        why = str(run.get("why") or "").strip()
+        texts.addWidget(date)
+        line.addLayout(texts, 1)
+        arrow = QLabel()
+        arrow.setPixmap(ui.pixmap("down" if opened else "forward", ui.FAINT, S(13)))
+        line.addWidget(arrow, 0, Qt.AlignmentFlag.AlignTop if opened else Qt.AlignmentFlag.AlignVCenter)
+        head.clicked.connect(lambda: self._toggle_run(run["at"]))
+        box.addWidget(head)
         if opened:
-            self._text(f"{run.get('why', '')}.", "itemdate", box)
+            if why:
+                date.setText(f"{date.text()}. {why}.")
+                date.setWordWrap(True)
             if rest:
-                box.addWidget(ReplyText(rest, self.scroll.viewport().width() - S(8) - S(22), S(12)))
+                reply = ReplyText(rest, self._room(), S(12))
+                reply.whole = run["text"]
+                reply.menu_asked.connect(lambda spot, reply=reply: self.owner._reply_menu(reply, spot))
+                inside = QHBoxLayout()
+                inside.setContentsMargins(self._pad, 0, 0, 0)
+                inside.addWidget(reply)
+                inside.addStretch(1)
+                box.addLayout(inside)
             if run.get("session"):
                 line = QHBoxLayout()
+                line.setContentsMargins(self._pad, S(4), 0, 0)
                 line.addWidget(self.owner._text_button("Continuar no chat", "ghost", lambda: self.owner.continue_run(task, run)))
                 line.addStretch(1)
                 box.addLayout(line)
-        item.clicked.connect(lambda: self._toggle_run(run["at"]))
         return item
 
     def show_result(self, task: tasks.Task) -> None:
@@ -398,16 +454,12 @@ class TaskPage(QWidget):
         self._clear("Nova tarefa" if new else "Editar tarefa", back)
         self.f_name = self._field(task.name, "Nome, como “Resumo da manhã”", limit=60)
         self.column.addWidget(self.f_name)
-        paper = QFrame()
-        paper.setObjectName("composer")
-        inner = QVBoxLayout(paper)
-        inner.setContentsMargins(S(10), S(8), S(8), S(8))
         self.f_prompt = QPlainTextEdit(task.prompt)
         self.f_prompt.setPlaceholderText("O que o Piu deve fazer, onde, e o que contar no fim. Escreva como se fosse para alguém "
                                          "que não viu as suas conversas.")
         self.f_prompt.setFixedHeight(S(104))
-        inner.addWidget(self.f_prompt)
-        self.column.addWidget(paper)
+        self.f_prompt.document().setDocumentMargin(0)
+        self.column.addWidget(FieldBox(self.f_prompt))
         self._section("Quando")
         self.b_when = self._choices([(SHORT.get(key, text), key) for key, text in tasks.WHENS.items()], task.when, self.set_when)
         self.f_when = QWidget()
@@ -419,10 +471,10 @@ class TaskPage(QWidget):
         self.o_act = self._option("Concluir sem me perguntar",
                                   "Desligado, ele deixa pronto e pede o seu sim antes de enviar, publicar ou gravar.", task.act,
                                   lambda on: (setattr(self, "draft", replace(self.draft, act=on)), self.o_act.switch.set_on(on)))
-        self.f_error = self._text("")
-        self.f_error.setStyleSheet(f"color: {ui.DANGER};")
+        self.f_error = self._text("", "error")
         self.f_error.hide()
         self.f_prompt.textChanged.connect(self.f_error.hide)
+        self.column.addSpacing(S(6))
         line = QHBoxLayout()
         line.setSpacing(S(6))
         line.addWidget(self.owner._text_button("Criar tarefa" if new else "Salvar", "primary", self.save))
@@ -447,10 +499,11 @@ class TaskPage(QWidget):
             self._mark(button, value == when)
         self._fill_when()
 
-    def _mark(self, button: QToolButton, on: bool) -> None:
+    def _mark(self, button: Button, on: bool) -> None:
         button.setProperty("current", "true" if on else "false")
         button.style().unpolish(button)
         button.style().polish(button)
+        button.update()
 
     def _fill_when(self) -> None:
         """Só os campos que a escolha de "Quando" pede."""
@@ -470,6 +523,7 @@ class TaskPage(QWidget):
             if task.when in ("once", "daily", "weekdays", "weekly", "hourly"):
                 self.f_extra["at"] = self._field(task.at, "HH:MM", 64)
             if self.f_extra:
+                line.setContentsMargins(0 if "date" in self.f_extra else self._pad, S(2), 0, 0)
                 for key, field in self.f_extra.items():
                     if key == "at":
                         line.addWidget(QLabel("às" if task.when != "hourly" else "aos minutos de", objectName="note"))
@@ -620,8 +674,9 @@ class TaskPage(QWidget):
 
     def _place(self, place: places.Place) -> QWidget:
         S = self.owner.S
-        row = self._click()
+        row = ClickFrame()
         row.setObjectName("chatitem")
+        row.setAccessibleName(place.name)
         line = QHBoxLayout(row)
         line.setContentsMargins(S(10), S(7), S(10), S(7))
         line.setSpacing(S(10))
@@ -643,7 +698,6 @@ class TaskPage(QWidget):
         return row
 
     def _chosen(self, task: tasks.Task) -> None:
-        S = self.owner.S
         open_now = next((p for p in self.places or [] if p.key == task.place), None)
         place = open_now or places.Place(task.app, task.site, task.site, task.exe, task.tab)
         row = self._place(place)
@@ -661,8 +715,7 @@ class TaskPage(QWidget):
             said = "Vendo se está aberto…"
         else:
             said = WATCHING[task.when, "closed" if open_now is None else "page" if open_now.shown else "hidden"]
-        label = self._text(said)
-        label.setContentsMargins(S(2), S(2), 0, 0)
+        self._text(said)
 
     def save(self) -> bool:
         try:

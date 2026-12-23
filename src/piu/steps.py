@@ -152,13 +152,18 @@ class Step(BaseModel):
         return self
 
 
-def clip(value, size: int = 60) -> str:
+def _clip(value, size: int = 60) -> str:
     text = " ".join(str(value).split())
     return text if len(text) <= size else text[: size - 1] + "…"
 
 
-def summary(step: Step, size: int = 60) -> str:
-    """O passo numa frase curta: «clicar em “Enviar”»."""
+def _whole(value, _size: int = 0) -> str:
+    return str(value)
+
+
+def summary(step: Step, size: int = 60, full: bool = False) -> str:
+    """O passo numa frase curta: «clicar em “Enviar”». Com ``full``, sem cortar nada."""
+    clip = _whole if full else _clip
     place = f" em “{clip(step.window, 40)}”" if step.window and step.do != "focus" else ""
     spot = f"“{clip(step.on, 50)}”" if step.on else f"({step.x:.0f}, {step.y:.0f})" if step.x is not None else ""
     if step.do == "focus":
@@ -205,15 +210,15 @@ def parse(raw: Any) -> list[Step]:
     return found
 
 
-def describe_all(raw: Any, size: int = 1100, where: Any = "") -> str:
-    """A sequência inteira, para o usuário aprovar sabendo o que vai acontecer."""
+def describe_all(raw: Any, size: int = 1100, where: Any = "", full: bool = False) -> str:
+    """A sequência inteira, para o usuário aprovar sabendo o que vai acontecer. Com ``full``, nada é cortado."""
     steps = parse(raw)
     total = len(raw) if isinstance(raw, list) else 0
     if not steps:
         return f"Executar {total} passos" if total else "Executar uma sequência de passos"
-    parts = [f"{i}. {summary(step, 160)}" for i, step in enumerate(steps, 1)]
+    parts = [f"{i}. {summary(step, 160, full)}" for i, step in enumerate(steps, 1)]
     text = "\n".join(parts)
-    if len(text) > size:
+    if len(text) > size and not full:
         shown = []
         for part in parts:
             if sum(map(len, shown)) + len(part) > size - 40:
@@ -225,7 +230,7 @@ def describe_all(raw: Any, size: int = 1100, where: Any = "") -> str:
     spot = place(where)
     how = {"": "", FRONT: ", com o seu mouse e teclado", BACK: ", em segundo plano",
            ACCOUNTS: ", no navegador do Piu, com as suas contas"}.get(
-        spot, f", na tela invisível “{clip(spot, 40)}”")
+        spot, f", na tela invisível “{_clip(spot, 40)}”")
     return f"Fazer em sequência{how}:\n{text}"
 
 

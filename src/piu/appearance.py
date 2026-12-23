@@ -6,12 +6,12 @@ from dataclasses import replace
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QAbstractButton, QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from . import ui
 from .look import ACCESSORIES, COLORS, DESIGNS, EYES, THEMES, Look
 from .mascot import MascotWidget, icon_pixmap
+from .widgets import Button, plain
 
 
 class Swatch(QAbstractButton):
@@ -26,8 +26,8 @@ class Swatch(QAbstractButton):
         self.setToolTip(name)
         self.setAccessibleName(f"Cor {name}")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        side = round(26 * scale)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        side = round(28 * scale)
         self.setFixedSize(QSize(side, side))
 
     def set_current(self, current: bool) -> None:
@@ -38,9 +38,10 @@ class Swatch(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect())
-        ring = 2.0 * self.width() / 26
-        if self.current or self.underMouse():
-            p.setPen(QPen(QColor(ui.ACCENT if self.current else ui.FAINT), ring))
+        ring = 2.0 * self.width() / 28
+        if self.current or self.underMouse() or self.hasFocus():
+            p.setPen(QPen(QColor(ui.LIGHT if self.hasFocus() else ui.ACCENT) if self.current or self.hasFocus()
+                          else ui.veil(0.30), ring))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(r.adjusted(ring / 2, ring / 2, -ring / 2, -ring / 2))
         p.setPen(Qt.PenStyle.NoPen)
@@ -70,12 +71,12 @@ class DesignTile(QAbstractButton):
         self.setToolTip(f"Modelo {DESIGNS[key]}")
         self.setAccessibleName(f"Modelo {DESIGNS[key]}")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(round(64 * scale))
+        self.setFixedHeight(round(68 * scale))
 
     def sizeHint(self) -> QSize:
-        return QSize(round(56 * self.k), round(64 * self.k))
+        return QSize(round(56 * self.k), round(68 * self.k))
 
     def show_look(self, look: Look) -> None:
         """Redesenha a miniatura com ``look`` neste modelo."""
@@ -90,25 +91,24 @@ class DesignTile(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        line = 2.0 if self.current else 1.0
-        if self.current:
-            color = ui.ACCENT
-        else:
-            color = ui.FAINT if self.underMouse() else ui.BORDER
-        p.setPen(QPen(QColor(color), line))
-        p.setBrush(QColor(ui.HOVER) if self.underMouse() and not self.current else Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(r.adjusted(line / 2, line / 2, -line / 2, -line / 2), 8 * self.k, 8 * self.k)
+        r, line = QRectF(self.rect()), 1.8 * self.k
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ui.veil(0.12 if self.current else 0.10 if self.underMouse() else 0.05))
+        p.drawRoundedRect(r, 10 * self.k, 10 * self.k)
+        if self.current or self.hasFocus():
+            p.setPen(QPen(QColor(ui.LIGHT if self.hasFocus() else ui.ACCENT), line))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r.adjusted(line / 2, line / 2, -line / 2, -line / 2), 9.2 * self.k, 9.2 * self.k)
         side = 44 * self.k
         if not self.picture.isNull():
-            p.drawPixmap(QRectF((self.width() - side) / 2, 2 * self.k, side, side), self.picture,
+            p.drawPixmap(QRectF((self.width() - side) / 2, 4 * self.k, side, side), self.picture,
                          QRectF(self.picture.rect()))
         font = QFont(self.font())
-        font.setPixelSize(max(9, round(10.5 * self.k)))
-        font.setBold(self.current)
+        font.setPixelSize(max(9, round(11 * self.k)))
+        font.setWeight(QFont.Weight.DemiBold if self.current else QFont.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor(ui.TEXT if self.current else ui.MUTED))
-        p.drawText(QRectF(0, self.height() - 17 * self.k, self.width(), 15 * self.k), Qt.AlignmentFlag.AlignCenter,
+        p.drawText(QRectF(0, self.height() - 20 * self.k, self.width(), 16 * self.k), Qt.AlignmentFlag.AlignCenter,
                    DESIGNS[self.key])
 
     def enterEvent(self, event) -> None:
@@ -131,12 +131,12 @@ class LookPicker(QWidget):
         self.look = look
         S = self.S
         column = QVBoxLayout(self)
-        column.setContentsMargins(S(6), S(2), S(6), S(4))
-        column.setSpacing(S(4))
+        column.setContentsMargins(S(6), S(2), S(6), S(6))
+        column.setSpacing(S(5))
 
         stage = QFrame()
         stage.setObjectName("lookstage")
-        stage.setStyleSheet(f"#lookstage {{ background: {ui.RAISED}; border-radius: {S(11)}px; }}")
+        stage.setStyleSheet(f"#lookstage {{ background: {ui.BG}; border-radius: {S(12)}px; }}")
         holder = QHBoxLayout(stage)
         holder.setContentsMargins(0, S(6), 0, S(2))
         self.preview = MascotWidget(scale=scale * 0.82, look=look)
@@ -146,10 +146,10 @@ class LookPicker(QWidget):
         holder.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignHCenter)
         column.addWidget(stage)
 
-        self.buttons: dict[str, dict[str, QToolButton]] = {}
+        self.buttons: dict[str, dict[str, Button]] = {}
         column.addWidget(self._label("Modelo"))
         tiles = QGridLayout()
-        tiles.setSpacing(S(4))
+        tiles.setSpacing(S(6))
         self.tiles: dict[str, DesignTile] = {}
         for index, key in enumerate(DESIGNS):
             tile = DesignTile(key, scale)
@@ -162,14 +162,16 @@ class LookPicker(QWidget):
         self._group(column, "Tema", "theme", {key: name for key, (name, *_r) in THEMES.items()}, 3)
         column.addWidget(self._label("Cor"))
         swatches = QHBoxLayout()
-        swatches.setSpacing(S(2))
+        swatches.setSpacing(0)
+        swatches.setContentsMargins(0, 0, 0, 0)
         self.swatches: dict[str, Swatch] = {}
         for key in COLORS:
             swatch = Swatch(key, scale)
             swatch.clicked.connect(lambda _checked=False, key=key: self.pick(color=key))
+            if self.swatches:
+                swatches.addStretch(1)  # de uma ponta à outra, como as outras escolhas
             swatches.addWidget(swatch)
             self.swatches[key] = swatch
-        swatches.addStretch(1)
         column.addLayout(swatches)
         self._group(column, "Olhos", "eyes", EYES, 4)
         self._group(column, "Acessório", "accessory", ACCESSORIES, 3)
@@ -179,29 +181,27 @@ class LookPicker(QWidget):
         return round(value * self.k)
 
     def _label(self, text: str) -> QLabel:
-        label = QLabel(text)
-        label.setObjectName("poptext")
-        label.setContentsMargins(self.S(2), self.S(6), self.S(2), 0)
+        label = plain(text, "popsub")
+        label.setContentsMargins(self.S(2), self.S(8), self.S(2), self.S(1))
         return label
 
     def _group(self, column: QVBoxLayout, title: str, kind: str, options: dict[str, str], per_row: int) -> None:
         column.addWidget(self._label(title))
-        grid = QGridLayout()
-        grid.setSpacing(self.S(4))
+        track = QFrame()
+        track.setObjectName("track")
+        grid = QGridLayout(track)
+        grid.setContentsMargins(self.S(2), self.S(2), self.S(2), self.S(2))
+        grid.setSpacing(self.S(2))
         self.buttons[kind] = {}
         for index, (key, name) in enumerate(options.items()):
-            button = QToolButton()
-            button.setObjectName("seg")
-            button.setText(name)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button = Button(name, "seg")
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda _checked=False, kind=kind, key=key: self.pick(**{kind: key}))
             grid.addWidget(button, index // per_row, index % per_row)
             self.buttons[kind][key] = button
         for col in range(per_row):
             grid.setColumnStretch(col, 1)
-        column.addLayout(grid)
+        column.addWidget(track)
 
     def pick(self, theme: str | None = None, color: str | None = None, eyes: str | None = None,
              accessory: str | None = None, design: str | None = None) -> None:
@@ -225,6 +225,7 @@ class LookPicker(QWidget):
                 button.setProperty("current", "true" if key == chosen[kind] else "false")
                 button.style().unpolish(button)
                 button.style().polish(button)
+                button.update()
         for key, swatch in self.swatches.items():
             swatch.set_current(key == look.color)
         for key, tile in self.tiles.items():

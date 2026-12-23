@@ -36,6 +36,7 @@ SUITES = [
     ("lógica dos gestos", "test_logic.py", [], "base"),
     ("motor de gestos (câmera e mãos simuladas)", "test_engine.py", [], "base"),
     ("mascote (janela, chat e conversas simulados)", "test_mascot.py", [], "base"),
+    ("acabamento da interface (seleção, cópia, menus e cartões)", "test_interface.py", [], "base"),
     ("provedores de IA (Claude, Codex, Ollama e LM Studio simulados)", "test_providers.py", [], "base"),
     ("pausa entre instâncias", "test_shared_state.py", [], "base"),
     ("ferramentas MCP sem entrada", "smoke_mcp.py", ["--no-input"], "base"),

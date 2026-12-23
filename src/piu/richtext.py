@@ -6,18 +6,21 @@ tem o seu widget. Enquanto a resposta chega, só o pedaço que mudou é refeito,
 
 from __future__ import annotations
 
+import math
 import re
 import textwrap
+import weakref
 from typing import NamedTuple
 
-from PySide6.QtCore import QMimeData, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QDesktopServices, QGuiApplication, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
-    QTextFormat, QTextFrameFormat, QTextLength, QTextOption, QTextTable,
+    QBrush, QColor, QDesktopServices, QGuiApplication, QKeySequence, QMouseEvent, QTextBlockFormat, QTextCharFormat, QTextCursor,
+    QTextDocument, QTextFormat, QTextFrameFormat, QTextLength, QTextOption, QTextTable,
 )
-from PySide6.QtWidgets import QFrame, QLabel, QTextBrowser, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QTextBrowser, QWidget
 
 from . import ui
+from .widgets import Button, SideEdge
 
 _FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([^\s`{]*)[^`]*$")
 _RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
@@ -285,6 +288,7 @@ class Sheet(QTextBrowser):
         self.setOpenLinks(False)
         self.anchorClicked.connect(self._open)
         self.viewport().setAutoFillBackground(False)
+        self.viewport().setCursor(Qt.CursorShape.IBeamCursor)  # só em cima do texto: diz que ele se seleciona
         self.document().setDocumentMargin(0)
 
     @staticmethod
@@ -302,6 +306,95 @@ class Sheet(QTextBrowser):
     def height_for(self, width: int) -> int:
         self.document().setTextWidth(width)
         return max(14, round(self.document().size().height() + 0.49))
+
+    def sheets(self) -> list[Sheet]:
+        """Os textos que se selecionam neste pedaço, na ordem de leitura."""
+        return [self]
+
+    def mark(self, start: int, end: int) -> None:
+        """Seleciona um trecho sem rolar o texto para ele."""
+        bars = [(bar, bar.value()) for bar in (self.horizontalScrollBar(), self.verticalScrollBar())]
+        cursor = QTextCursor(self.document())
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        self.setTextCursor(cursor)
+        for bar, value in bars:
+            bar.setValue(value)
+
+    def unmark(self) -> None:
+        if self.textCursor().hasSelection():
+            at = self.textCursor().position()
+            self.mark(at, at)
+
+    def end(self) -> int:
+        return self.document().characterCount() - 1
+
+    def marked(self) -> str:
+        return self.textCursor().selection().toPlainText()
+
+
+class PlainSheet(Sheet):
+    """Um texto como ele é, que se seleciona e quebra em qualquer ponto: um endereço ou um comando comprido aparece
+    inteiro, em vez de ser cortado na borda."""
+
+    def __init__(self, text: str = "", name: str = "plaintext") -> None:
+        super().__init__(name)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.write(text)
+
+    def write(self, text: str) -> None:
+        self.setPlainText(text)
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def fit(self, room: int, hug: bool = False) -> int:
+        """Ocupa ``room`` de largura e a altura que o texto pede. ``hug``: só a largura das linhas, se couberem."""
+        self.ensurePolished()
+        if hug:
+            self.document().setTextWidth(-1)
+            room = min(room, math.ceil(self.document().idealWidth()) + 1)
+        height = self.height_for(room)
+        self.setFixedSize(room, height)
+        return height
+
+    def createMimeDataFromSelection(self):  # noqa: N802 - nome do Qt
+        data = QMimeData()
+        data.setText(self.marked())
+        return data
+
+    def mousePressEvent(self, event) -> None:
+        ReplyText.forget()  # só um texto do painel fica selecionado por vez
+        super().mousePressEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+            self.unmark()
+
+
+class TextBox(QFrame):
+    """Um ``PlainSheet`` com fundo e margens: um comando, os detalhes de um erro, a lista do que a IA fez."""
+
+    def __init__(self, name: str, inner: str, margins: tuple[int, int, int, int]) -> None:
+        super().__init__()
+        self.setObjectName(name)
+        self.sheet = PlainSheet("", inner)
+        self.sheet.setParent(self)
+        self._margins = margins
+
+    def write(self, text: str) -> None:
+        self.sheet.write(text)
+
+    def text(self) -> str:
+        return self.sheet.text()
+
+    def fit(self, width: int) -> int:
+        left, top, right, bottom = self._margins
+        height = self.sheet.fit(width - left - right)
+        self.sheet.move(left, top)
+        self.setFixedSize(width, height + top + bottom)
+        return self.height()
 
 
 class TextPiece(Sheet):
@@ -328,6 +421,9 @@ class QuotePiece(QFrame):
         self._text.setParent(self)
         self._pad = pixels
 
+    def sheets(self) -> list[Sheet]:
+        return [self._text]
+
     def load(self, piece: Piece) -> None:
         self._text.load(Piece("text", piece.text))
 
@@ -343,6 +439,9 @@ class RulePiece(QFrame):
         super().__init__()
         self.setObjectName("popsep")
 
+    def sheets(self) -> list[Sheet]:
+        return []
+
     def load(self, piece: Piece) -> None:
         pass
 
@@ -351,15 +450,14 @@ class RulePiece(QFrame):
         return 1
 
 
-class CopyButton(QToolButton):
-    """Copia e confirma no próprio botão: "Copiar" vira "Copiado" por um instante."""
+class CopyButton(Button):
+    """Copia e confirma no próprio botão: "Copiar" vira "Copiado" por um instante. ``right``: o botão está encostado à
+    direita, e é para a esquerda que ele cresce."""
 
-    def __init__(self, pixels: int, text: str = "Copiar") -> None:
-        super().__init__()
-        self.setObjectName("copy")
-        self._text, self._size = text, round(pixels * 1.1)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    def __init__(self, pixels: int, text: str = "Copiar", right: bool = False) -> None:
+        super().__init__(name="copy")
+        self._right = right
+        self._text, self._size, self._done = text, round(pixels * 1.15), False
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.setIconSize(QSize(self._size, self._size))
         self.payload = lambda: QMimeData()
@@ -370,13 +468,34 @@ class CopyButton(QToolButton):
         self._rest()
 
     def _rest(self) -> None:
-        self.setText(self._text)
-        self.setIcon(ui.icon("copy", ui.FAINT, self._size))
+        self._done = False
+        self._say(self._text)
+
+    def _say(self, text: str) -> None:
+        end = self.x() + self.width()
+        self.setText(text)
+        self._tint()
+        if self.parent() is not None:
+            self.adjustSize()
+            if self._right:
+                self.move(end - self.width(), self.y())
+
+    def _tint(self) -> None:
+        name, color = ("check", ui.OK) if self._done else ("copy", ui.TEXT if self.underMouse() else ui.FAINT)
+        self.setIcon(ui.icon(name, color, self._size))
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._tint()
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._tint()
 
     def copy(self) -> None:
         QGuiApplication.clipboard().setMimeData(self.payload())
-        self.setText("Copiado")
-        self.setIcon(ui.icon("check", ui.OK, self._size))
+        self._done = True
+        self._say("Copiado")
         self._timer.start(1600)
 
 
@@ -390,7 +509,7 @@ class CodePiece(QFrame):
         self._pad = round(pixels * 0.85)
         self.label = QLabel(self)
         self.label.setObjectName("codelang")
-        self.copy = CopyButton(pixels)
+        self.copy = CopyButton(pixels, right=True)
         self.copy.setParent(self)
         self.copy.payload = self._mime
         self.sheet = Sheet("codetext")
@@ -398,6 +517,25 @@ class CodePiece(QFrame):
         self.sheet.setWordWrapMode(QTextOption.WrapMode.NoWrap)
         self.sheet.setLineWrapMode(QTextBrowser.LineWrapMode.NoWrap)
         self.sheet.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._side = SideEdge(self.sheet, self, round(pixels * 2), ui.CODE_BG)
+
+    def sheets(self) -> list[Sheet]:
+        return [self.sheet]
+
+    def _over(self, on: bool) -> None:
+        """A barra de rolar para o lado só aparece com o mouse no bloco."""
+        self.sheet.setProperty("over", "true" if on else "false")
+        bar = self.sheet.horizontalScrollBar()
+        bar.style().unpolish(bar)
+        bar.style().polish(bar)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._over(True)
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._over(False)
 
     def _mime(self) -> QMimeData:
         data = QMimeData()
@@ -436,21 +574,24 @@ class CodePiece(QFrame):
     def fit(self, width: int) -> int:
         pad = self._pad
         self.copy.adjustSize()
-        head = self.copy.height() + round(pad * 0.5)
+        edge = round(pad * 0.4)  # a mesma folga do botão até o alto e até a direita do cartão
+        head = self.copy.height() + 2 * edge
         room = width - 2 * pad
         self.label.ensurePolished()  # a fonte do estilo só vale depois de polido: medir antes cortava o rótulo
         self.label.adjustSize()
-        self.label.move(pad, (head - self.label.height()) // 2 + 1)
-        self.copy.move(width - self.copy.width() - round(pad * 0.4), (head - self.copy.height()) // 2 + 1)
+        self.label.move(pad, (head - self.label.height()) // 2)
+        self.copy.move(width - self.copy.width() - edge, edge)
         doc = self.sheet.document()
         doc.setTextWidth(-1)
         height = round(doc.size().height() + 0.49)
-        if doc.idealWidth() > room:
+        long = doc.idealWidth() > room
+        if long:
             height += self.sheet.horizontalScrollBar().sizeHint().height() + 2
         self.sheet.setGeometry(pad, head, room, height)
         self.sheet.setFixedSize(room, height)
         self.sheet.verticalScrollBar().setValue(0)
-        self.setFixedSize(width, head + height + round(pad * 0.75))
+        self._side.place()
+        self.setFixedSize(width, head + height + round(pad * (0.2 if long else 0.75)))
         return self.height()
 
 
@@ -458,21 +599,170 @@ _WIDGETS = {"text": TextPiece, "quote": QuotePiece, "rule": RulePiece, "code": C
 
 
 class ReplyText(QWidget):
-    """Resposta da IA: texto corrido, sem balão."""
+    """Resposta da IA: texto corrido, sem balão.
 
-    copied = Signal()
+    A seleção é uma só, do começo ao fim: arrastar atravessa parágrafos, tabelas e código, e o Ctrl+C leva tudo na
+    ordem. Só uma resposta por vez tem trecho selecionado. ``pad`` é o recuo do texto, onde o realce do Copiar aparece.
+    """
 
-    def __init__(self, text: str, width: int, pixels: int) -> None:
+    menu_asked = Signal(QPoint)  # clique direito: onde ele foi
+    dragging = Signal()  # a seleção está sendo esticada com o mouse
+    _lit = None  # a resposta que tem um trecho selecionado agora
+
+    def __init__(self, text: str, width: int, pixels: int, pad: int = 0) -> None:
         super().__init__()
-        self._width, self._pixels = width, pixels
+        self._width, self._pixels, self._pad = width, pixels, pad
+        self._from: tuple[Sheet, int] | None = None  # onde a seleção começou
+        self._across = False  # a seleção saiu do pedaço em que começou
         self._parts: list[tuple[str, QWidget]] = []
         self._copy: CopyButton | None = None
         self.raw = ""
-        self.setCursor(Qt.CursorShape.IBeamCursor)  # o texto é selecionável
+        self.whole = ""  # o que o Copiar leva, quando a resposta mostra só uma parte do texto
         self.set_text(text)
 
     def pieces(self) -> list[QWidget]:
         return [widget for _kind, widget in self._parts]
+
+    # ------------------------------------------------------------- seleção
+    def sheets(self) -> list[Sheet]:
+        return [sheet for piece in self.pieces() for sheet in piece.sheets()]
+
+    @classmethod
+    def forget(cls) -> None:
+        """Um clique fora do texto apaga a seleção."""
+        lit = cls._lit() if cls._lit is not None else None
+        cls._lit = None
+        if lit is not None:
+            lit.unselect()
+
+    def unselect(self) -> None:
+        self._from = None
+        try:
+            for sheet in self.sheets():
+                sheet.unmark()
+        except RuntimeError:  # a conversa foi trocada
+            pass
+
+    def select_all(self) -> None:
+        sheets = self.sheets()
+        if sheets:
+            self._start(sheets[0], 0)
+            self._stretch(sheets[-1], sheets[-1].end())
+
+    def selected(self) -> str:
+        """O texto selecionado, com uma linha em branco entre um pedaço e outro."""
+        return "\n\n".join(sheet.marked() for sheet in self.sheets() if sheet.textCursor().hasSelection())
+
+    def selection_mime(self) -> QMimeData:
+        """Tudo selecionado vale por Copiar, com a formatação. Um trecho vai como texto: as cores daqui são para fundo
+        escuro, e coladas num documento sairiam claras no branco."""
+        sheets = self.sheets()
+        if sheets and all(len(sheet.marked()) and sheet.textCursor().selectionStart() == 0
+                          and sheet.textCursor().selectionEnd() == sheet.end() for sheet in sheets):
+            return self._mime()
+        data = QMimeData()
+        data.setText(self.selected())
+        return data
+
+    def copy_selection(self) -> None:
+        if self.selected():
+            QGuiApplication.clipboard().setMimeData(self.selection_mime())
+
+    def copy_all(self) -> None:
+        QGuiApplication.clipboard().setMimeData(self._mime())
+
+    def _start(self, sheet: Sheet, at: int) -> None:
+        ReplyText.forget()
+        self._from, self._across, ReplyText._lit = (sheet, at), False, weakref.ref(self)
+
+    def _stretch(self, sheet: Sheet, at: int) -> None:
+        """Seleciona de onde começou até ``at``, passando pelos pedaços do meio."""
+        origin, start = self._from
+        sheets = self.sheets()
+        if origin not in sheets or sheet not in sheets:  # a resposta mudou enquanto se arrastava
+            return
+        a, b = sheets.index(origin), sheets.index(sheet)
+        for i, piece in enumerate(sheets):
+            if i == a == b:
+                piece.mark(start, at)
+            elif i == a:
+                piece.mark(start, piece.end() if b > a else 0)
+            elif i == b:
+                piece.mark(0 if b > a else piece.end(), at)
+            elif min(a, b) < i < max(a, b):
+                piece.mark(0, piece.end())
+            else:
+                piece.unmark()
+
+    def _cross(self) -> None:
+        """Daqui até soltar o botão, quem estende a seleção é a resposta. Para o pedaço em que ela começou, o botão já
+        foi solto: sem isto, o Qt seguiria mudando o trecho dele a cada 100 ms, mesmo depois de o usuário soltar."""
+        if self._across:
+            return
+        self._across = True
+        off = QPointF(-1, -1)
+        self._from[0].mouseReleaseEvent(QMouseEvent(QEvent.Type.MouseButtonRelease, off, off, Qt.MouseButton.LeftButton,
+                                                    Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+
+    def _hit(self, spot: QPoint) -> tuple[Sheet, int]:
+        """O pedaço e a posição no texto mais perto de um ponto da tela."""
+        def away(sheet: Sheet) -> int:
+            y = sheet.viewport().mapFromGlobal(spot).y()
+            return max(0, -y, y - sheet.viewport().height())
+
+        sheet = min(self.sheets(), key=away)
+        here = sheet.viewport().mapFromGlobal(spot)
+        if here.y() < 0:
+            return sheet, 0
+        if here.y() > sheet.viewport().height():
+            return sheet, sheet.end()
+        return sheet, sheet.cursorForPosition(here).position()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - nome do Qt
+        kind = event.type()
+        if kind in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            for keys, act in ((QKeySequence.StandardKey.Copy, self.copy_selection),
+                              (QKeySequence.StandardKey.SelectAll, self.select_all)):
+                if event.matches(keys):
+                    event.accept()
+                    if kind == QEvent.Type.KeyPress:
+                        act()
+                    return True
+            return False
+        if kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease,
+                        QEvent.Type.MouseButtonDblClick) or isinstance(watched, Sheet):
+            return False
+        sheet = watched.parent()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.RightButton:
+            self.menu_asked.emit(event.globalPosition().toPoint())
+            return True
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            if event.button() != Qt.MouseButton.LeftButton:
+                return False
+            at = sheet.cursorForPosition(event.position().toPoint()).position()
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and self._from is not None:
+                self._stretch(sheet, at)
+                return True
+            self._start(sheet, at)
+            return False  # o clique, o clique duplo e os links seguem como o Qt faz
+        if kind == QEvent.Type.MouseMove and event.buttons() & Qt.MouseButton.LeftButton and self._from is not None:
+            goal, at = self._hit(event.globalPosition().toPoint())
+            self.dragging.emit()
+            if goal is self._from[0] and not self._across:
+                return False
+            self._cross()
+            self._stretch(goal, at)
+            return True
+        if kind == QEvent.Type.MouseButtonRelease and self._across:
+            self._across = False
+            return True  # soltar em cima de um link, no fim de uma seleção, não o abre
+        return False
+
+    def drag_to(self, spot: QPoint) -> None:
+        """A conversa rolou com o botão apertado: a seleção acompanha."""
+        if self._from is not None:
+            self._cross()
+            self._stretch(*self._hit(spot))
 
     def set_text(self, text: str) -> None:
         self.raw = text
@@ -484,6 +774,9 @@ class ReplyText(QWidget):
                 widget = _WIDGETS[piece.kind](self._pixels)
                 widget.setParent(self)
                 widget.ensurePolished()
+                for sheet in widget.sheets():
+                    sheet.installEventFilter(self)
+                    sheet.viewport().installEventFilter(self)
                 self._parts.append((piece.kind, widget))
                 widget.show()
             self._parts[at][1].load(piece)
@@ -511,10 +804,10 @@ class ReplyText(QWidget):
             self._place()
 
     def _mime(self) -> QMimeData:
-        data = QMimeData()
-        data.setText(self.raw)
+        data, text = QMimeData(), self.whole or self.raw
+        data.setText(text)
         doc = QTextDocument()  # para colar no Word ou no e-mail já formatado, sem as cores do painel
-        doc.setMarkdown(self.raw, QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+        doc.setMarkdown(text, QTextDocument.MarkdownFeature.MarkdownDialectGitHub
                         | QTextDocument.MarkdownFeature.MarkdownNoHTML)
         data.setHtml(doc.toHtml())
         return data
@@ -526,13 +819,13 @@ class ReplyText(QWidget):
         for kind, widget in self._parts:
             if before:
                 y += round(self._pixels * (1.1 if "rule" in (kind, before) else 0.8))
-            height = widget.fit(self._width)
-            widget.move(0, y)
+            height = widget.fit(self._width - self._pad)
+            widget.move(self._pad, y)
             y += height
             before = kind
         if self._copy is not None:
             self._copy.adjustSize()
             y += round(self._pixels * 0.35)
-            self._copy.move(-round(self._pixels * 0.35), y)
+            self._copy.move(0, y)  # o ícone fica alinhado com o texto, e o realce ocupa o recuo
             y += self._copy.height()
         self.setFixedSize(self._width, y)

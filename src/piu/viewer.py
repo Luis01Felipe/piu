@@ -11,13 +11,15 @@ import ctypes
 import os
 import sys
 import time
+from functools import partial
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
 from . import takeover, ui
 from .desks import FOLDER, Seen
+from .widgets import Button
 
 _KEYS = {
     Qt.Key.Key_Return: "enter", Qt.Key.Key_Enter: "enter", Qt.Key.Key_Tab: "tab", Qt.Key.Key_Backtab: "tab",
@@ -165,13 +167,9 @@ class Tile(QFrame):
         texts.addWidget(self.name)
         texts.addWidget(self.doing)
         foot.addLayout(texts, 1)
-        self.hands, self.button = QToolButton(), QToolButton()
+        self.hands, self.button = Button("Mexer", "ghost"), Button("Fechar tela", "ghost")
         self.hands.setToolTip("Você assume esta tela, e a IA espera")
-        for button, text in ((self.hands, "Mexer"), (self.button, "Fechar tela")):
-            button.setObjectName("ghost")
-            button.setText(text)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        for button in (self.hands, self.button):
             foot.addWidget(button)
         foot.setSpacing(S(8))
         self.show_desk(desk)
@@ -240,7 +238,7 @@ class DeskViewer(QWidget):
 
     close_asked = Signal(object, object)  # a tela e o botão clicado
     close_all_asked = Signal(object)
-    _said, _lost = Signal(str), Signal()  # vêm da thread que fala com a tela
+    _said, _lost = Signal(int, str), Signal(int)  # vêm da thread que fala com a tela, com o número da mão que avisa
 
     BEAT, HANDS_ON = 200, 50  # milissegundos entre duas olhadas nas imagens: assistindo e mexendo
     WATCHING = "Fechar esta janela não para a IA."
@@ -259,8 +257,10 @@ class DeskViewer(QWidget):
         self.big = ""  # a tela ampliada
         self.mine = ""  # a que está com o usuário
         self._grip: takeover.Grip | None = None
-        self._said.connect(self._complain)
-        self._lost.connect(lambda: self.give_back("A tela fechou enquanto você mexia nela."))
+        self._turn = 0  # o número da mão de agora: um aviso atrasado da anterior não vale para esta
+        self._said.connect(lambda turn, text: self._complain(text) if turn == self._turn else None)
+        self._lost.connect(lambda turn: self.give_back("A tela fechou enquanto você mexia nela.")
+                           if turn == self._turn and self._grip else None)
         self._columns = 0
         self._watched = 0.0
         self._timer = QTimer(self)
@@ -291,12 +291,9 @@ class DeskViewer(QWidget):
         self.note.setObjectName("hint")
         self.note.set_full(self.WATCHING)
         foot.addWidget(self.note, 1)
-        self.btn_every, self.btn_close_all, self.btn_full = QToolButton(), QToolButton(), QToolButton()
-        for button, text in ((self.btn_every, "Ver todas"), (self.btn_close_all, "Fechar todas"),
-                             (self.btn_full, "Tela cheia")):
-            button.setObjectName("ghost")
-            button.setText(text)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_every, self.btn_close_all, self.btn_full = (
+            Button(text, "ghost") for text in ("Ver todas", "Fechar todas", "Tela cheia"))
+        for button in (self.btn_every, self.btn_close_all, self.btn_full):
             foot.addWidget(button)
         self.btn_every.clicked.connect(lambda: self.enlarge(""))
         self.btn_close_all.clicked.connect(lambda: self.close_all_asked.emit(self.btn_close_all))
@@ -344,8 +341,10 @@ class DeskViewer(QWidget):
         tile = self.tiles.get(key)
         if tile is None or tile.picture.over:
             return False
+        self._turn += 1
         try:
-            self._grip = takeover.Grip(os.path.join(self.log_dir, FOLDER, key), self._said.emit, self._lost.emit)
+            self._grip = takeover.Grip(os.path.join(self.log_dir, FOLDER, key), partial(self._said.emit, self._turn),
+                                       partial(self._lost.emit, self._turn))
         except takeover.TakeoverError as exc:
             self._complain(str(exc))
             return False
