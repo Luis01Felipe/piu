@@ -10,10 +10,12 @@ import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QFileInfo, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QFileIconProvider, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QToolButton, QVBoxLayout, QWidget,
+)
 
-from . import shortcuts, taskrunner, tasks, ui, uia
+from . import places, shortcuts, tasks, ui, uia
 from .mcppage import _drop
 from .richtext import ReplyText
 
@@ -27,6 +29,17 @@ IDEAS = (
                "de falar. Deixe pronta para eu aprovar.", when="message", app="WhatsApp"),
     tasks.Task("Acompanhar uma página", "Diga o que mudou na página e se preciso fazer alguma coisa.", when="change"),
 )
+# Como a tarefa enxerga o lugar que acompanha, agora.
+WATCHING = {
+    ("message", "page"): "Está à mostra: o Piu lê a conversa na própria página.",
+    ("message", "hidden"): "Está atrás de outra aba ou minimizado. Assim, o Piu só percebe pelo aviso do Windows ou pelo número "
+                           "no título. Para ele ler a conversa, deixe a aba à mostra numa janela, mesmo que outra a cubra.",
+    ("message", "closed"): "Não está aberto agora. Sem ele aberto, só um aviso do Windows aciona a tarefa.",
+    ("change", "page"): "Está à mostra: o Piu compara o texto a cada olhada.",
+    ("change", "hidden"): "Está atrás de outra aba ou minimizado. O Piu volta a comparar quando estiver à mostra.",
+    ("change", "closed"): "Não está aberto agora. O Piu começa a comparar quando você abrir.",
+}
+FEW = 6  # lugares à vista antes de "Mostrar mais"
 GREETING = {"ok": "Deu certo", "error": "Não terminou", "stopped": "Parada", "running": "Rodando agora"}
 
 
@@ -43,7 +56,7 @@ def headline(text: str) -> tuple[str, str]:
 class TaskPage(QWidget):
     """``owner`` é o Companion: dá a escala, os botões no estilo do painel, os avisos e quem roda as tarefas."""
 
-    looked = Signal(str, str)  # o nome procurado e o que se achou
+    looked = Signal(object)  # os lugares abertos agora
 
     def __init__(self, owner, switch_cls, click_cls, flow_cls, elide_cls) -> None:
         super().__init__()
@@ -72,6 +85,12 @@ class TaskPage(QWidget):
         self.scroll.setWidget(body)
         self.box.addWidget(self.scroll, 1)
         self.looked.connect(self._show_looked)
+        self.eyes = self.runner.watcher.eyes or places.Eyes()
+        self.places: list[places.Place] | None = None  # o que está aberto; None = ainda procurando
+        self._looking, self._more, self._typing = False, False, False
+        self._again = QTimer(self)  # com a lista na tela, uma aba aberta agora aparece sozinha
+        self._again.setInterval(3000)
+        self._again.timeout.connect(self.look)
 
     # ---------------------------------------------------------------- peças
     def _clear(self, title: str, back) -> QHBoxLayout:
@@ -290,6 +309,12 @@ class TaskPage(QWidget):
                      "Ela envia, publica e grava o que o pedido diz, sem esperar você." if task.act else
                      "Hoje ela deixa pronto e pede o seu sim antes de enviar, publicar ou gravar.",
                      task.act, lambda on: self.set_act(task.id, on))
+        state = self.runner.watcher.states.get(task.id)
+        if task.on and state:
+            self._text(WATCHING[task.when, state])
+        elif task.on and task.event and not any(task.place):
+            self._text(f"Esta tarefa procura “{task.app}” no título das janelas e das abas, e o título muda com a conversa aberta. "
+                       "Em Editar, escolha a aba ou o programa na lista.")
         if task.when == "message" and self.runner.watcher.problem:
             self._text(f"Não consigo ler os avisos do Windows: {self.runner.watcher.problem} Por enquanto, vejo só o número "
                        "que aparece no título da janela ou da aba.")
@@ -367,6 +392,7 @@ class TaskPage(QWidget):
 
     def _form(self, task: tasks.Task, new: bool) -> None:
         self.view, self.draft, self._new = "form", task, new
+        self.places, self._more, self._typing = None, False, False
         back = self.show_list if new else lambda: self.open_task(task.id)
         S = self.owner.S
         self._clear("Nova tarefa" if new else "Editar tarefa", back)
@@ -431,7 +457,6 @@ class TaskPage(QWidget):
         while self.when_box.count():
             _drop(self.when_box.takeAt(0))
         self.f_extra: dict[str, QLineEdit] = {}
-        self.f_found = None
         task, S = self.draft, self.owner.S
         outer, self.column = self.column, self.when_box
         try:
@@ -452,43 +477,192 @@ class TaskPage(QWidget):
                 line.addStretch(1)
                 self.when_box.addLayout(line)
             if task.event:
-                app = self.f_extra["app"] = self._field(task.app, "WhatsApp, Outlook, nome da janela ou da aba", limit=80)
-                self.when_box.addWidget(app)
-                self.f_found = self._text("Use o nome que aparece no título da janela ou da aba." if task.when == "message" else
-                                          "Use o nome que aparece no título da janela. A aba precisa estar à mostra nela.")
-                app.editingFinished.connect(self.look)
+                self.f_where = QWidget()
+                self.where_box = QVBoxLayout(self.f_where)
+                self.where_box.setContentsMargins(0, 0, 0, 0)
+                self.where_box.setSpacing(S(4))
+                self.when_box.addWidget(self.f_where)
+                self._fill_where()
+                self._section("De quem" if task.when == "message" else "O que precisa aparecer")
                 self.f_extra["word"] = self._field(
-                    task.word, "Só quando tiver esta palavra (opcional), como um nome", limit=60)
+                    task.word, "Nome como aparece na conversa. Vazio: qualquer pessoa" if task.when == "message" else
+                    "Uma palavra, como Aprovado. Vazio: qualquer mudança", limit=60)
                 self.when_box.addWidget(self.f_extra["word"])
         finally:
             self.column = outer
         self.f_when.setVisible(self.when_box.count() > 0)
+        if task.event:
+            self._again.start()
+            self.look()
+        else:
+            self._again.stop()
 
     def set_day(self, day: int) -> None:
         self.draft = replace(self._read(), day=day)
         for value, button in self.b_day.items():
             self._mark(button, value == day)
 
+    # ------------------------------------------------- o que acompanhar
     def look(self) -> None:
-        """Procura agora a janela ou a aba com esse nome, para um nome errado aparecer antes de a tarefa falhar calada."""
-        name = " ".join(self.f_extra["app"].text().split()) if "app" in self.f_extra else ""
-        if not name:
+        """Vê, fora da thread da tela, o que está aberto agora."""
+        if self.view != "form" or not self.draft.event or not self.isVisible():
+            self._again.stop()
             return
+        if self._looking:
+            return
+        self._looking, pages = True, self.draft.when == "change"
 
         def job() -> None:
             try:
-                hit = next((title for title in taskrunner._titles() if tasks.mentions(title, name)), "")
-            except Exception:  # noqa: BLE001 - é só uma ajuda: sem ela, a tarefa pode ser criada do mesmo jeito
-                return
-            self.looked.emit(name, hit)
+                found = self.eyes.now(pages)
+            except Exception:  # noqa: BLE001 - uma janela fechou no meio: a próxima olhada resolve
+                found = None
+            self.looked.emit(found)
 
         threading.Thread(target=job, name="tarefa-procura", daemon=True).start()
 
-    def _show_looked(self, name: str, hit: str) -> None:
-        if self.view != "form" or self.f_found is None or " ".join(self.f_extra["app"].text().split()) != name:
+    def _show_looked(self, found: list | None) -> None:
+        self._looking = False
+        if found is None or self.view != "form" or not self.draft.event:
             return
-        self.f_found.setText(f"Encontrei: “{hit[:60]}”." if hit else
-                             f"Não há janela nem aba com “{name[:30]}” no título agora. Se o programa só estiver fechado, tudo bem.")
+        if self.draft.when == "message":  # quem espera uma mensagem procura primeiro onde se conversa
+            order = {name: i for i, name in enumerate(places.CHATS)}
+            found = sorted(found, key=lambda place: order.get(place.name, len(order)))
+        fresh = [(place.key, place.title, place.shown) for place in found]
+        same = self.places is not None and fresh == [(place.key, place.title, place.shown) for place in self.places]
+        self.places = found
+        task = self.draft
+        if task.tab and not task.site:  # a aba escolhida veio à frente: agora se sabe o endereço dela
+            hit = next((p for p in found if p.site and tasks.fold(p.title) == tasks.fold(task.tab)), None)
+            if hit:
+                self.choose(hit)
+                return
+        elif task.app and not any(task.place) and self._new:  # uma ideia pronta só diz o nome
+            hit = next((p for p in found if tasks.fold(p.name) == tasks.fold(task.app)), None)
+            if hit:
+                self.choose(hit)
+                return
+        if not same and not self._typing:
+            self._fill_where()
+
+    def choose(self, place: places.Place | None) -> None:
+        """Escolhe o que acompanhar. None volta para a lista."""
+        self._typing = self._more = False
+        self.draft = replace(self._read(), app=place.name if place else "", site=place.site if place else "",
+                             exe=place.exe if place else "", tab=place.tab if place else "")
+        self.f_error.hide()
+        self._fill_where()
+
+    def _fill_where(self) -> None:
+        """A lista do que está aberto, ou o que já foi escolhido."""
+        while self.where_box.count():
+            _drop(self.where_box.takeAt(0))
+        self.f_name_of = None
+        self.where_rows: dict[tuple, QWidget] = {}
+        task, S = self.draft, self.owner.S
+        outer, self.column = self.column, self.where_box
+        try:
+            self._section("Onde" if task.when == "message" else "Qual janela ou aba")
+            if any(task.place) or (task.app and not self._typing):
+                self._chosen(task)
+            elif self._typing:
+                self.f_name_of = self._field(task.app, "Nome do programa ou endereço do site", limit=200)
+                self.f_name_of.returnPressed.connect(self._type)
+                self.where_box.addWidget(self.f_name_of)
+                line = QHBoxLayout()
+                line.setSpacing(S(6))
+                line.addWidget(self.owner._text_button("Usar", "ghost", self._type))
+                line.addWidget(self.owner._text_button("Ver a lista", "ghost", lambda: self.choose(None)))
+                line.addStretch(1)
+                self.where_box.addLayout(line)
+                self.f_name_of.setFocus()
+            elif self.places is None:
+                self._text("Procurando o que está aberto…")
+            else:
+                shown = self.places if self._more else self.places[:FEW]
+                for place in shown:
+                    self.where_rows[place.key] = row = self._place(place)
+                    row.clicked.connect(lambda place=place: self.choose(place))
+                    self.where_box.addWidget(row)
+                if not shown:
+                    self._text("Nada aberto além do Piu. Abra o programa ou a aba, e ela aparece aqui.")
+                line = QHBoxLayout()
+                line.setSpacing(S(6))
+                rest = len(self.places) - len(shown)
+                if rest:
+                    line.addWidget(self.owner._text_button(f"Mostrar mais {rest}", "ghost", self._show_more))
+                line.addWidget(self.owner._text_button("Não está na lista", "ghost", self._type_it))
+                line.addStretch(1)
+                self.where_box.addLayout(line)
+        finally:
+            self.column = outer
+
+    def _show_more(self) -> None:
+        self._more = True
+        self._fill_where()
+
+    def _type_it(self) -> None:
+        self._typing = True
+        self._fill_where()
+
+    def _type(self) -> None:
+        """O nome ou o endereço escrito à mão, para o que está fechado agora."""
+        name = " ".join(self.f_name_of.text().split())
+        if not name:
+            return
+        site = places.site_of(name)
+        if site:
+            site = site if self.draft.when == "change" else places.host_of(site)
+            self.choose(places.Place(places.name_of(site), site=site, shown=False))
+            return
+        hit = next((p for p in self.places or [] if tasks.fold(p.name) == tasks.fold(name)), None)
+        self.choose(hit or places.Place(name))
+
+    def _place(self, place: places.Place) -> QWidget:
+        S = self.owner.S
+        row = self._click()
+        row.setObjectName("chatitem")
+        line = QHBoxLayout(row)
+        line.setContentsMargins(S(10), S(7), S(10), S(7))
+        line.setSpacing(S(10))
+        picture = QLabel()
+        icon = QFileIconProvider().icon(QFileInfo(place.path)) if place.path else ui.icon("globe", ui.MUTED, S(18))
+        picture.setPixmap(icon.pixmap(S(18), S(18)))
+        picture.setFixedSize(S(18), S(18))
+        line.addWidget(picture)
+        texts = QVBoxLayout()
+        texts.setSpacing(0)
+        name = self._elide(place.name)
+        name.setObjectName("itemtitle")
+        texts.addWidget(name)
+        if place.title and tasks.fold(place.title) != tasks.fold(place.name):
+            title = self._elide(place.title)
+            title.setObjectName("note")
+            texts.addWidget(title)
+        line.addLayout(texts, 1)
+        return row
+
+    def _chosen(self, task: tasks.Task) -> None:
+        S = self.owner.S
+        open_now = next((p for p in self.places or [] if p.key == task.place), None)
+        place = open_now or places.Place(task.app, task.site, task.site, task.exe, task.tab)
+        row = self._place(place)
+        row.setProperty("current", "true")
+        change = self.owner._text_button("Trocar", "ghost", lambda: self.choose(None))
+        row.layout().addWidget(change)
+        self.where_box.addWidget(row)
+        if not any(task.place):
+            said = (f"O Piu vai procurar “{task.app}” no título das janelas. Com o programa ou a aba aberta, escolha na lista: é mais "
+                    "certeiro, porque o título muda.")
+        elif task.tab:
+            said = ("O navegador só mostra o endereço da aba que está à frente. Abra esta aba uma vez, e o Piu guarda o endereço "
+                    "dela. Até lá, ele a procura pelo título.")
+        elif self.places is None:
+            said = "Vendo se está aberto…"
+        else:
+            said = WATCHING[task.when, "closed" if open_now is None else "page" if open_now.shown else "hidden"]
+        label = self._text(said)
+        label.setContentsMargins(S(2), S(2), 0, 0)
 
     def save(self) -> bool:
         try:

@@ -16,7 +16,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import control, errors, notices, steps, system, tasks, uia
+from . import control, errors, notices, places, steps, system, tasks, uia
 from .chat import PREFIX, ChatSession, risky
 from .config import Settings
 from .providers.base import LOGIN_NEEDED, STEP_LIMIT
@@ -100,7 +100,7 @@ class TaskRunner(QObject):
         super().__init__()
         self.settings, self.paused = settings, paused
         self.store = tasks.Store(settings.log_dir)
-        self.watcher = watcher or tasks.Watcher(notices.recent, _titles, _text)
+        self.watcher = watcher or tasks.Watcher(notices.recent, _titles, _text, places.Eyes())
         self.tasks: list[tasks.Task] = []
         self.current: tasks.Task | None = None
         self.steps: list[str] = []  # o que a execução de agora já fez
@@ -144,9 +144,16 @@ class TaskRunner(QObject):
     def look(self) -> None:
         """Uma olhada nos programas que as tarefas acompanham. A que está rodando espera acabar."""
         busy = self.current.id if self.current else ""
-        found = [t for t in self.tasks if t.id != busy or t.when == "message"]
         with self._lock:
-            self.watcher.poll(found)
+            before = dict(self.watcher.states)
+            self.watcher.poll(self.tasks, busy)
+            learned, self.watcher.learned = self.watcher.learned, {}
+            moved = before != self.watcher.states
+        for task_id, site in learned.items():  # a aba veio à frente e mostrou o endereço: daqui em diante, vale ele
+            self.store.update(task_id, lambda task, site=site: replace(task, site=site if task.when == "change" else
+                                                                      places.host_of(site), tab=""))
+        if moved:
+            self.changed.emit()
 
     def tick(self) -> None:
         self.reload()
