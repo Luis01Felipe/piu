@@ -2352,6 +2352,15 @@ def main() -> None:
     window.close_gesture_menu()
     window._login_needed = False
     ran: list = []
+
+    def until(done, seconds: float = 8.0) -> None:  # o plugin entra numa thread: num PC ocupado, ela demora
+        end = time.monotonic() + seconds
+        while not done() and time.monotonic() < end:
+            pump(0.05)
+
+    def last_said() -> str:
+        return window.chat_data["messages"][-1]["text"]
+
     real_install, real_uninstall, real_status = plug.install, plug.uninstall, plug.status
     plug.install = lambda _settings, agent="": ran.append(("install", agent)) or []
     plug.uninstall = lambda _settings, agent="": ran.append(("uninstall", agent)) or []
@@ -2368,12 +2377,12 @@ def main() -> None:
     title, items = window._menu_items("hermes")
     check("pela mão, a pergunta também avisa e começa pelo não", "mensageiros" in title and items[0]["label"] == "Agora não", str(items))
     items[1]["run"]()
-    pump(0.4)
+    until(lambda: "já está no Hermes" in last_said())
     check("com o sim, o plugin entra no agente escolhido e o mascote conta", ran == [("install", "pesquisa")]
           and "já está no Hermes" in window.chat_data["messages"][-1]["text"], f"{ran} {window.chat_data['messages'][-1]}")
     plug.status = lambda _agent="": plug.Status(True, True, "1")
     window._settings_menu("ai").trigger("Levar o Piu ao Hermes")
-    pump(0.4)
+    until(lambda: "Tirei o Piu" in last_said())
     check("ligado, a mesma chave tira o Piu do Hermes sem perguntar", ran[-1] == ("uninstall", "pesquisa"), str(ran))
 
     def refuse(_settings, _agent=""):
@@ -2381,10 +2390,10 @@ def main() -> None:
 
     plug.install = refuse
     window._set_hermes_plugin(True)
-    pump(0.4)
+    until(lambda: "recusou" in last_said())
     check("se o Hermes recusar, o motivo aparece na conversa", "O Hermes recusou." in window.chat_data["messages"][-1]["text"])
     plug.install, plug.uninstall, plug.status, module.find = real_install, real_uninstall, real_status, real_find
-    shutil.rmtree(home)
+    shutil.rmtree(home, ignore_errors=True)  # o antivírus pode estar com um arquivo aberto
     chat.set_agent("")
     chat.set_provider("claude")
     companion_module.subprocess.Popen = real_popen
