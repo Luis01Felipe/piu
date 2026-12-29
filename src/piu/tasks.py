@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta
 from typing import Callable, Iterable
 
+from .places import arrived
 from .uia import fold
 
 FILE = "tarefas.json"
@@ -49,8 +50,11 @@ class Task:
     at: str = "09:00"  # HH:MM; de hora em hora, só os minutos valem
     day: int = 0  # toda semana: 0 = segunda
     date: str = ""  # uma vez: AAAA-MM-DD
-    app: str = ""  # o programa, a janela ou a aba que se vigia
-    word: str = ""  # só interessa o que tiver esta palavra
+    app: str = ""  # o programa, a janela ou a aba que se vigia, como o usuário o chama
+    site: str = ""  # o endereço do site escolhido: o título da aba muda, ele não
+    exe: str = ""  # o executável do programa escolhido
+    tab: str = ""  # o título da aba escolhida, enquanto o navegador não mostrou o endereço dela
+    word: str = ""  # só interessa o que tiver isto: de quem é a mensagem, ou o que precisa aparecer
     act: bool = False  # pode concluir sem perguntar. Só o usuário liga, na tela de tarefas
     on: bool = True
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
@@ -65,6 +69,11 @@ class Task:
     @property
     def running(self) -> bool:
         return bool(self.runs) and self.runs[0].get("state") == "running"
+
+    @property
+    def place(self) -> tuple[str, str, str]:
+        """A identidade do que se vigia. Vazia nas tarefas que só guardam um nome."""
+        return self.site, self.exe, self.tab
 
 
 # --------------------------------------------------------------------- horário ----
@@ -119,10 +128,13 @@ def clean(task: Task, now: datetime) -> Task:
     if task.when not in WHENS:
         raise TaskError(f"“{task.when}” não é uma opção de quando rodar. Use: {', '.join(WHENS)}.")
     if task.event and not task.app.strip():
-        raise TaskError("Diga qual programa, janela ou aba a tarefa deve acompanhar.")
+        raise TaskError("Escolha o programa ou a aba que a tarefa deve acompanhar.")
+    if not task.event:
+        task = replace(task, app="", site="", exe="", tab="", word="")
     hour, minute = _clock(task.at)
     task = replace(task, name=name, prompt=prompt[:8000], at=f"{hour:02d}:{minute:02d}", day=int(task.day) % 7,
-                   app=" ".join(task.app.split())[:80], word=" ".join(task.word.split())[:60])
+                   app=" ".join(task.app.split())[:80], word=" ".join(task.word.split())[:60], site=task.site.strip()[:300],
+                   exe=task.exe.strip().lower()[:80], tab=" ".join(task.tab.split())[:120])
     if task.when == "once":
         task = replace(task, date=_date(task.date).strftime("%Y-%m-%d"))
         if task.on and next_time(task, now) is None:
@@ -133,7 +145,7 @@ def clean(task: Task, now: datetime) -> Task:
 def spoken_when(task: Task) -> str:
     """Quando ela roda, numa frase: "Dias úteis, às 09:00"."""
     if task.when == "message":
-        return f"Quando chegar mensagem em {task.app}" + (f" com “{task.word}”" if task.word else "")
+        return "Quando chegar mensagem" + (f" de “{task.word}”" if task.word else "") + f" em {task.app}"
     if task.when == "change":
         return f"Quando {task.app} mudar" + (f" e aparecer “{task.word}”" if task.word else "")
     if task.when == "once":
@@ -341,6 +353,8 @@ def due(found: Iterable[Task], now: datetime) -> list[tuple[Task, str]]:
 
 # -------------------------------------------------------------------- gatilhos ----
 _COUNT = re.compile(r"\((\d+)\+?\)")
+_BROWSER_NAMES = ("chrome", "edge", "firefox", "vivaldi", "brave", "opera", "arc")
+_ADDRESS = re.compile(r"\b[\w-]+(\.[\w-]+)*\.(com|net|org|br|io|app|dev|gov|edu|me|co)\b")
 _CLOCKS = re.compile(r"\b\d{1,2}:\d{2}(:\d{2})?\b|\bh[aá] \d+ (seg|min|h|dia)\w*|\b(online|digitando|typing)\b\W*", re.I)
 
 
@@ -361,6 +375,7 @@ def lines_of(text: str) -> list[str]:
 class _Memory:
     ids: set[int] | None = None  # avisos do Windows já vistos
     count: int | None = None  # as mensagens não lidas que o título mostra
+    items: list | None = None  # as mensagens que a página mostrava na última vez
     lines: set[str] | None = None  # o texto da janela na última vez
     fresh: list[str] | None = None  # linhas novas à espera de a janela sossegar
     waiting: list[str] = field(default_factory=list)  # o que aconteceu e ainda não virou uma execução
@@ -369,32 +384,38 @@ class _Memory:
 class Watcher:
     """Vigia os programas das tarefas. Cada leitura é uma função: os testes põem as deles.
 
-    ``notices()`` devolve os avisos do Windows; ``titles()``, os títulos das janelas e das abas; ``text(app)``, o texto
+    ``notices()`` devolve os avisos do Windows. ``eyes`` lê o lugar escolhido pela identidade dele (``places.Eyes``).
+    Para as tarefas que só guardam um nome, ``titles()`` devolve os títulos das janelas e das abas, e ``text(app)`` o texto
     da janela que combina com ``app``, ou None se ela não está aberta.
     """
 
     def __init__(self, notices: Callable[[], list], titles: Callable[[], list[str]],
-                 text: Callable[[str], str | None]) -> None:
-        self.notices, self.titles, self.text = notices, titles, text
+                 text: Callable[[str], str | None], eyes=None) -> None:
+        self.notices, self.titles, self.text, self.eyes = notices, titles, text, eyes
         self._seen: dict[str, _Memory] = {}
         self._keys: dict[str, tuple] = {}
         self.problem = ""  # por que não deu para ler os avisos do Windows
+        self.states: dict[str, str] = {}  # tarefa -> como o lugar dela está agora: "page", "hidden" ou "closed"
+        self.learned: dict[str, str] = {}  # tarefa -> o endereço de uma aba que só se conhecia pelo título
 
     def settle(self, task_id: str) -> None:
         """A tarefa acabou de rodar: o que ela mesma mudou na janela não é novidade."""
         memory = self._seen.get(task_id)
         if memory:
-            memory.count = memory.lines = memory.fresh = None
+            memory.count = memory.items = memory.lines = memory.fresh = None
 
-    def poll(self, found: Iterable[Task]) -> None:
-        """Uma olhada em tudo o que as tarefas acompanham."""
+    def poll(self, found: Iterable[Task], busy: str = "") -> None:
+        """Uma olhada em tudo o que as tarefas acompanham. A que está rodando (``busy``) só escuta os avisos do Windows: o
+        que muda na página pode ser ela mesma trabalhando."""
         live = {t.id: t for t in found if t.on and t.event}
         for gone in set(self._seen) - set(live):
-            self._seen.pop(gone), self._keys.pop(gone, None)
+            self._seen.pop(gone), self._keys.pop(gone, None), self.states.pop(gone, None), self.learned.pop(gone, None)
         if not live:
             return
+        if self.eyes is not None:
+            self.eyes.glance()
         for task in live.values():
-            key = (task.when, task.app, task.word)
+            key = (task.when, task.app if not any(task.place) else "", task.site, task.exe, task.tab, task.word)
             if self._keys.get(task.id) != key:  # nova, ou mudou de programa: o que já estava lá não conta
                 self._keys[task.id], self._seen[task.id] = key, _Memory()
         messages = [t for t in live.values() if t.when == "message"]
@@ -403,28 +424,56 @@ class Watcher:
                 notes, self.problem = self.notices(), ""
             except RuntimeError as exc:
                 notes, self.problem = None, str(exc)
-            titles = self.titles()
+            titles = self.titles() if not all(any(t.place) for t in messages) else []
             for task in messages:
-                self._messages(task, self._seen[task.id], notes, titles)
+                self._messages(task, self._seen[task.id], notes, titles, task.id == busy)
         for task in live.values():
-            if task.when == "change":
+            if task.when == "change" and task.id != busy:
                 self._changes(task, self._seen[task.id])
+
+    def _look(self, task: Task):
+        """O que se vê agora do lugar escolhido, ou None se não há como olhar."""
+        if self.eyes is None or not any(task.place):
+            return None
+        seen = self.eyes.read(task.site, task.exe, task.tab, text=task.when == "change")
+        self.states[task.id] = seen.state
+        if seen.site and not task.site:
+            self.learned[task.id] = seen.site
+        return seen
+
+    @staticmethod
+    def _from(task: Task, note) -> bool:
+        """Este aviso do Windows veio do lugar que a tarefa acompanha?"""
+        if task.site:
+            told = fold(f"{note.title} {note.body}")
+            if task.site.split("/", 1)[0] in told:
+                return True
+            # Alguns navegadores não dizem o site. Com um nome para conferir, o aviso ainda serve.
+            return bool(task.word) and any(name in fold(note.app) for name in _BROWSER_NAMES) and not _ADDRESS.search(told)
+        if task.exe and fold(task.exe.removesuffix(".exe")) in fold(note.app).replace(" ", ""):
+            return True
+        return mentions(f"{note.app} {note.title}", task.app)
 
     @staticmethod
     def _wanted(task: Task, text: str) -> bool:
         return not task.word or fold(task.word) in fold(text)
 
-    def _messages(self, task: Task, memory: _Memory, notes: list | None, titles: list[str]) -> None:
+    def _messages(self, task: Task, memory: _Memory, notes: list | None, titles: list[str], busy: bool = False) -> None:
         told = False
         if notes is not None:
             first, seen = memory.ids is None, memory.ids or set()
             for note in notes:
-                if note.id in seen or first or not mentions(f"{note.app} {note.title}", task.app):
+                if note.id in seen or first or not self._from(task, note):
                     continue
                 if self._wanted(task, f"{note.title} {note.body}"):
                     memory.waiting.append(f"{note.app}: {note.title}. {note.body}".strip())
                     told = True
             memory.ids = {note.id for note in notes}
+        if busy:
+            return
+        if any(task.place):
+            self._page(task, memory, told)
+            return
         mine = [title for title in titles if mentions(title, task.app)]
         if not mine:
             return
@@ -433,8 +482,30 @@ class Watcher:
         if before is not None and count > before and not told and not task.word:  # o título não diz as palavras
             memory.waiting.append(f"O título de “{task.app}” passou a mostrar {count} mensagem(ns) não lida(s).")
 
+    def _page(self, task: Task, memory: _Memory, told: bool) -> None:
+        """As mensagens que a própria página mostra. Com a aba atrás de outra, só resta o número no título."""
+        seen = self._look(task)
+        if seen is None or seen.state == "closed":
+            memory.items = None
+            return
+        found: list[str] = []
+        if seen.state == "page":
+            found = arrived(memory.items, seen.items, task.word) if memory.items is not None else []
+            memory.items = seen.items
+        else:
+            memory.items = None  # quando ela voltar à frente, o que mostrar é o ponto de partida
+        before, memory.count = memory.count, seen.count if seen.count is not None else memory.count
+        more = before is not None and seen.count is not None and seen.count > before
+        if told:
+            return
+        if task.word:
+            memory.waiting += found
+        elif more or (found and not seen.count):  # sem um nome, o número do título é quem sabe se chegou mesmo
+            memory.waiting += found or [f"{task.app} passou a mostrar {seen.count} mensagem(ns) não lida(s)."]
+
     def _changes(self, task: Task, memory: _Memory) -> None:
-        text = self.text(task.app)
+        seen = self._look(task)
+        text = self.text(task.app) if seen is None else seen.text
         if text is None:  # a janela fechou: quando voltar, o que ela mostrar é o ponto de partida
             memory.lines = memory.fresh = None
             return

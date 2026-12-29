@@ -8,196 +8,198 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QLabel
 
-# Identidade própria, tirada do mascote: o painel é ardósia fria, que contrasta com o corpo colorido dele
-# em vez de imitá-lo. O creme é o rosto do mascote (a ação principal); a "luz" é a luz do peito, que
-# marca o que está vivo (links, foco, microfone ouvindo). As cores do corpo ficam só no mascote.
-BG = "#1C2127"  # painel
-SURFACE = "#232930"  # menus e cartões
-RAISED = "#2A3139"  # compositor, balão do usuário
-HOVER = "#333B44"  # botão sob o mouse, sobre o painel
-HOVER_RAISED = "#3B444E"  # botão sob o mouse, dentro do compositor
+# Identidade própria, tirada do mascote. O painel é ardósia fria, que contrasta com o corpo colorido dele em vez de
+# imitá-lo. O creme é o rosto: aparece uma vez por tela, na ação principal. A "luz" é a do peito: marca o que está vivo
+# (ligado, com o foco, ouvindo, trabalhando, um link). O resto não tem borda: o que separa é o tom, a sombra e o espaço.
+BG = "#1A1F25"  # painel
+SURFACE = "#242A31"  # menus e cartões que flutuam sobre o painel
+RAISED = "#262C34"  # compositor, balão do usuário, campos
+HOVER = "#323A43"  # fundo cheio de uma linha escolhida, onde o véu não serve
+HOVER_RAISED = "#39424C"
 PRESSED = "#46505B"
-BORDER = "#353D46"
-LINE_STRONG = "#4E5864"  # a linha que separa o cabeçalho dos dados
+BORDER = "#333B44"
+LINE_STRONG = "#4A545F"  # a linha que separa o cabeçalho dos dados
 TEXT = "#ECEFF1"
-MUTED = "#AAB4BD"
-FAINT = "#93A0AB"  # o mais apagado que ainda se lê: contraste acima de 4,5 até sobre o compositor
+MUTED = "#AEB8C1"
+FAINT = "#929FAA"  # o mais apagado que ainda se lê: contraste acima de 4,5 até sobre o compositor
 INK = "#1E2329"  # traço e texto sobre o creme
-ACCENT = "#F4EADF"  # creme: enviar, permitir, a opção escolhida
-ACCENT_HOVER = "#FFF6EC"
+ACCENT = "#F4EADF"  # creme: a ação principal
+ACCENT_HOVER = "#FFF7EE"
+ACCENT_DOWN = "#DFD3C6"
 LIGHT = "#57CFDC"  # a luz do peito
-LIGHT_DIM = "#2B5A63"  # seleção de texto
+LIGHT_DIM = "#2B626D"  # seleção de texto
+LIGHT_INK = "#0F2B30"  # traço sobre a luz
 DANGER = "#EF6B63"
 DANGER_HOVER = "#F58A83"
+DANGER_DOWN = "#D9574F"
 OK = "#7CCB9B"
-LINK = LIGHT
+LINK = "#7ADBE6"
 LINK_LINE = "#2F6F78"
-CODE_BG = "#161A1F"  # bloco de código: mais fundo que o painel
-CODE_INLINE = "#2E363F"
+CODE_BG = "#13171C"  # bloco de código: mais fundo que o painel
+CODE_INLINE = "#2D353E"
 CODE_TEXT = "#DCE2E6"
 CODE_COLORS = {"comment": "#93A0AB", "string": "#A8D3A0", "number": "#E7C08A", "word": "#7FD3DE",
                "removed": "#F08C85"}
 
 # Todas vêm com o Windows 10 e 11 (a Segoe UI Variable, só com o 11: a segunda da lista cobre o 10).
 SANS = ["Segoe UI Variable Text", "Segoe UI"]
-DISPLAY = ["Bahnschrift SemiBold", "Segoe UI Semibold"]  # a voz do mascote: nome, cumprimento e títulos
+DISPLAY = ["Bahnschrift SemiBold", "Segoe UI Semibold"]  # a voz do mascote: o cumprimento e os títulos
 MONO = ["Cascadia Mono", "Consolas"]
 _DISPLAY = '"Bahnschrift SemiBold", "Segoe UI Semibold"'
 
-_TEMPLATE = f"""
-#panel {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 18px; }}
-#viewer {{ background: {BG}; }}
-#title {{ color: {TEXT}; font-family: {_DISPLAY}; font-size: 14px; }}
-#status {{ color: {FAINT}; font-size: 11px; }}
-#note {{ color: {MUTED}; font-size: 11px; }}
-#thinking {{ color: {MUTED}; font-size: 12px; }}
-#hello {{ color: {TEXT}; font-family: {_DISPLAY}; font-size: 25px; }}
-#pagetitle {{ color: {TEXT}; font-family: {_DISPLAY}; font-size: 16px; }}
-#hint {{ color: {FAINT}; font-size: 11px; }}
-#section {{ color: {FAINT}; font-size: 11px; }}
+K = 1.0  # a escala da interface em vigor
 
-QToolButton {{ color: {MUTED}; background: transparent; border: none; border-radius: 8px; padding: 5px; }}
-QToolButton:hover {{ background: {HOVER}; color: {TEXT}; }}
-QToolButton:pressed {{ background: {PRESSED}; }}
+
+def S(value: float) -> int:
+    """Uma medida em pixels, na escala em vigor."""
+    return round(value * K)
+
+
+def veil(strength: float) -> QColor:
+    """Um véu claro e translúcido: o realce de quem está sob o mouse, sobre qualquer fundo."""
+    return QColor(228, 236, 243, round(255 * strength))
+
+
+def _veil(strength: float) -> str:
+    return "rgba(228, 236, 243, %d)" % round(255 * strength)
+
+
+_LINE = _veil(0.085)  # a linha fina que separa, quando o espaço não basta
+
+# Medidas: letras de 11 (apoio), 12 (controles), 13 (texto), 15 (título da página) e 23 (cumprimento); cantos de 18
+# (painel), 14 (cartões e menus) e 8 (controles).
+_TEMPLATE = f"""
+QLabel, QLineEdit, QPlainTextEdit, QTextBrowser {{ selection-background-color: {LIGHT_DIM}; selection-color: {TEXT}; }}
+#panel {{ background: {BG}; border: 1px solid {_veil(0.10)}; border-top-color: {_veil(0.17)}; border-radius: 18px; }}
+#viewer {{ background: {BG}; }}
+#title {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
+#title[page="true"] {{ font-family: {_DISPLAY}; font-size: 15px; font-weight: 400; }}
+#status {{ color: {FAINT}; font-size: 11px; }}
+#note {{ color: {MUTED}; font-size: 12px; }}
+#thinking {{ color: {MUTED}; font-size: 13px; }}
+#hello {{ color: {TEXT}; font-family: {_DISPLAY}; font-size: 23px; }}
+#pagetitle {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
+#hint {{ color: {FAINT}; font-size: 11px; }}
+#section {{ color: {MUTED}; font-size: 12px; font-weight: 600; }}
+
+QToolButton, QPushButton {{ color: {MUTED}; background: transparent; border: none; padding: 6px; }}
+QToolButton:hover, QPushButton:hover {{ color: {TEXT}; }}
 QToolButton:disabled {{ color: {FAINT}; }}
-QToolButton[active="true"] {{ background: {RAISED}; }}
-QToolButton[active="true"]:hover {{ background: {HOVER}; }}
 QToolButton::menu-indicator {{ image: none; }}
-#plus, #mic {{ border-radius: 15px; }}
-#plus {{ border: 1px solid {BORDER}; }}
-#plus:hover {{ background: {HOVER_RAISED}; border-color: {FAINT}; }}
-#plus[active="true"] {{ background: {HOVER_RAISED}; border-color: {FAINT}; }}
-#mic:hover {{ background: {HOVER_RAISED}; }}
-#plus:pressed, #mic:pressed {{ background: {PRESSED}; }}
-#modelchip {{ color: {MUTED}; border-radius: 9px; padding: 5px 6px 5px 9px; font-size: 12px; }}
-#modelchip:hover, #modelchip[active="true"] {{ background: {HOVER_RAISED}; color: {TEXT}; }}
+#modelchip {{ color: {MUTED}; padding: 6px 8px; font-size: 12px; }}
 #modelchip[auto="true"] {{ color: {LIGHT}; }}
-#mic[recording="true"] {{ background: {DANGER}; }}
-#mic[recording="true"]:hover {{ background: {DANGER_HOVER}; }}
-#send {{ background: {ACCENT}; border-radius: 15px; padding: 6px; }}
-#send:hover {{ background: {ACCENT_HOVER}; }}
-#send:pressed {{ background: {ACCENT}; }}
-#send:disabled {{ background: {BORDER}; }}
-#suggest {{ color: {TEXT}; background: transparent; border: none; border-radius: 10px;
-            padding: 8px 10px; font-size: 13px; text-align: left; }}
-#suggest:hover {{ background: {HOVER}; }}
-#suggest:pressed {{ background: {PRESSED}; }}
-#newchat {{ color: {TEXT}; background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 11px;
-            padding: 8px 12px; font-size: 12px; font-weight: 600; text-align: left; }}
-#newchat:hover {{ background: {HOVER}; border-color: {LINE_STRONG}; }}
-#newchat:pressed {{ background: {PRESSED}; }}
-#navbtn {{ color: {MUTED}; padding: 4px 10px 4px 5px; font-size: 12px; }}
-#navbtn:hover {{ background: {HOVER}; color: {TEXT}; }}
-#primary {{ background: {ACCENT}; color: {INK}; font-weight: 600; padding: 6px 14px; border-radius: 9px;
-            font-size: 12px; }}
-#primary:hover {{ background: {ACCENT_HOVER}; color: {INK}; }}
-#ghost {{ color: {TEXT}; border: 1px solid {BORDER}; padding: 5px 12px; border-radius: 9px; font-size: 12px; }}
-#ghost:hover {{ background: {HOVER}; border-color: {FAINT}; }}
-#attach {{ color: {TEXT}; background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 9px;
-           padding: 3px 8px; font-size: 11px; }}
-#attach:hover {{ border-color: {DANGER}; background: {HOVER}; }}
-#tools {{ color: {MUTED}; background: transparent; border: none; font-size: 11px; text-align: left;
-          padding: 3px 6px; border-radius: 7px; }}
-#tools:hover {{ background: {HOVER}; color: {TEXT}; }}
-#toolsbody {{ color: {FAINT}; font-size: 11px; padding: 2px 0 2px 10px; margin-left: 11px;
-              border-left: 1px solid {BORDER}; }}
+#suggest {{ color: {TEXT}; padding: 9px 10px; font-size: 13px; text-align: left; }}
+#newchat {{ color: {TEXT}; padding: 8px 9px; font-size: 13px; text-align: left; }}
+#primary, #primary:hover {{ color: {INK}; font-weight: 600; padding: 6px 13px; font-size: 12px; }}
+#danger, #danger:hover {{ color: #FFFFFF; font-weight: 600; padding: 6px 13px; font-size: 12px; }}
+#primary:disabled {{ color: {FAINT}; }}
+#ghost {{ color: {TEXT}; padding: 6px 12px; font-size: 12px; }}
+#attach {{ color: {TEXT}; padding: 4px 8px; font-size: 12px; }}
+#tools {{ color: {MUTED}; font-size: 12px; text-align: left; padding: 4px 6px; }}
+#toolsbox {{ background: transparent; border: none; border-left: 1px solid {_veil(0.16)}; }}
+#toolsbody {{ color: {MUTED}; font-size: 12px; }}
+#optiontext {{ color: {TEXT}; font-size: 13px; }}
+#optionsub {{ color: {MUTED}; font-size: 12px; }}
+#optionkey {{ color: {TEXT}; background: {_veil(0.10)}; border-radius: 6px; font-size: 11px; font-weight: 600; }}
+#optionkey[picked="true"] {{ background: {LIGHT}; }}
+#delete[armed="true"], #delete[armed="true"]:hover {{ color: #FFFFFF; font-size: 12px; font-weight: 600; padding: 4px 8px; }}
+#composer {{ background: {RAISED}; border: 1px solid {_veil(0.07)}; border-radius: 16px; }}
+#composer[focused="true"] {{ border-color: {_veil(0.22)}; }}
+#mcpfield {{ font-family: "Cascadia Mono", "Consolas"; font-size: 11px; }}
+#error {{ color: {DANGER_HOVER}; font-size: 12px; }}
+#serverline {{ color: {FAINT}; font-family: "Cascadia Mono", "Consolas"; font-size: 11px; }}
+#taskname {{ color: {TEXT}; font-family: {_DISPLAY}; font-size: 19px; }}
 
 #chatview, #chatbody, #listbody {{ background: transparent; }}
-#user {{ background: {RAISED}; border-radius: 14px; }}
-#user QLabel {{ color: {TEXT}; }}
+#user {{ background: {RAISED}; border-radius: 14px; border-bottom-right-radius: 5px; }}
+QTextBrowser {{ background: transparent; color: {TEXT}; border: none; font-size: 13px; }}
 #prose {{ font-size: 13px; }}
 #quote {{ background: transparent; border: none; border-left: 2px solid {LINE_STRONG}; }}
-#codecard {{ background: {CODE_BG}; border: 1px solid {BORDER}; border-radius: 10px; }}
+#codecard {{ background: {CODE_BG}; border: 1px solid {_veil(0.07)}; border-radius: 11px; }}
 #codelang {{ color: {FAINT}; font-size: 11px; }}
 #codetext {{ font-size: 12px; }}
-#problem {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
-#problemtitle {{ color: {TEXT}; font-family: {_DISPLAY}; font-size: 14px; }}
+#problem {{ background: {RAISED}; border-radius: 14px; }}
+#problemtitle {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
 #problembody {{ color: {MUTED}; font-size: 12px; }}
-#problemdetail {{ color: {FAINT}; background: {CODE_BG}; border-radius: 8px; padding: 7px 9px; font-size: 11px;
-                  font-family: "Cascadia Mono", "Consolas"; }}
-#textlink {{ color: {FAINT}; padding: 5px 4px; font-size: 12px; }}
-#textlink:hover {{ color: {TEXT}; background: transparent; }}
-#copy {{ color: {FAINT}; padding: 3px 7px 3px 5px; border-radius: 7px; font-size: 11px; }}
-#copy:hover {{ background: {HOVER}; color: {TEXT}; }}
-#copy:pressed {{ background: {PRESSED}; }}
-#composer {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 16px; }}
-#composer[focused="true"] {{ border-color: {LINE_STRONG}; }}
-QPlainTextEdit {{ background: transparent; color: {TEXT}; border: none; padding: 0px; font-size: 13px;
-                  selection-background-color: {LIGHT_DIM}; }}
-#approval {{ background: {SURFACE}; border: 1px solid {LINE_STRONG}; border-radius: 14px; }}
-#approval QLabel {{ color: {TEXT}; font-size: 12px; }}
-#deskbar {{ background: transparent; border-radius: 9px; }}
-#deskbar:hover, #deskbar[active="true"] {{ background: {HOVER}; }}
-#desktext {{ color: {MUTED}; font-size: 11px; }}
+#commandbox {{ background: {CODE_BG}; border-radius: 8px; }}
+#command {{ color: {CODE_TEXT}; font-size: 12px; font-family: "Cascadia Mono", "Consolas"; }}
+#problemdetail {{ color: {MUTED}; font-size: 11px; font-family: "Cascadia Mono", "Consolas"; }}
+#textlink {{ color: {MUTED}; padding: 6px 4px; font-size: 12px; }}
+#copy {{ color: {FAINT}; padding: 4px 1px 4px 6px; font-size: 12px; }}
+QPlainTextEdit {{ background: transparent; color: {TEXT}; border: none; padding: 0px; font-size: 13px; }}
+#card {{ background: {RAISED}; border-radius: 12px; }}
+#approval {{ background: {SURFACE}; border: 1px solid {_veil(0.09)}; border-radius: 14px; }}
+#approval QLabel {{ color: {TEXT}; font-size: 13px; }}
+#approval #asks, #approval #optionsub {{ color: {MUTED}; font-size: 12px; }}
+#approval #asktitle {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
+#approval #problembody {{ color: {MUTED}; font-size: 12px; }}
+#approval #problemtitle {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
+#approval #hint {{ color: {MUTED}; font-size: 11px; }}
+#approval #itemdate {{ color: {MUTED}; font-size: 11px; }}
+#approval #optionkey {{ font-size: 11px; }}
+#desktext {{ color: {MUTED}; font-size: 12px; }}
 
-#chatitem {{ background: transparent; border: 1px solid transparent; border-radius: 10px; }}
-#chatitem:hover {{ background: {HOVER}; }}
-#chatitem[current="true"] {{ background: {RAISED}; border-color: {BORDER}; }}
-#chatitem[current="true"]:hover {{ background: {HOVER}; }}
-#itemtitle {{ color: {TEXT}; font-size: 12px; }}
-#itemdate {{ color: {FAINT}; font-size: 10px; }}
-#itemnow {{ color: {LIGHT}; font-size: 10px; font-weight: 600; }}
-#delete {{ color: {FAINT}; padding: 5px; font-size: 11px; }}
-#delete:hover {{ background: {PRESSED}; color: {TEXT}; }}
-#delete[armed="true"] {{ background: {DANGER}; color: #FFFFFF; padding: 4px 9px; font-weight: 600; }}
-#delete[armed="true"]:hover {{ background: {DANGER_HOVER}; }}
+#itemtitle {{ color: {TEXT}; font-size: 13px; }}
+#itemdate {{ color: {FAINT}; font-size: 11px; }}
+#itemnow {{ color: {LIGHT}; font-size: 11px; }}
 
-#popover {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 13px; }}
-#poprow {{ background: transparent; border-radius: 8px; }}
-#poprow:hover, #poprow[current="true"] {{ background: {HOVER}; }}
-#poprow[off="true"]:hover {{ background: transparent; }}
-#slashrow {{ background: transparent; border-radius: 8px; }}
-#slashrow[current="true"] {{ background: {HOVER}; }}
-#poptext {{ color: {TEXT}; font-size: 12px; }}
+#popover {{ background: {SURFACE}; border: 1px solid {_veil(0.10)}; border-top-color: {_veil(0.16)}; border-radius: 14px; }}
+#poptext {{ color: {TEXT}; font-size: 13px; }}
 #poptext[off="true"] {{ color: {FAINT}; }}
 #popsub {{ color: {MUTED}; font-size: 11px; }}
 #popvalue {{ color: {MUTED}; font-size: 12px; }}
-#pophead {{ color: {TEXT}; font-size: 12px; font-weight: 600; }}
+#pophead {{ color: {TEXT}; font-size: 13px; font-weight: 600; }}
 #poptitle {{ color: {FAINT}; font-size: 11px; }}
-#popsep {{ background: {BORDER}; }}
+#popsep {{ background: {_LINE}; }}
 #gmbadge {{ background: {ACCENT}; color: {INK}; border-radius: 11px; font-size: 12px; font-weight: 700; }}
 #gmbadge[off="true"] {{ background: {HOVER}; color: {FAINT}; }}
 #gmnote {{ color: {FAINT}; font-size: 11px; }}
 #gmnote[current="true"] {{ color: {LIGHT}; }}
 #poplist, #poplistbody {{ background: transparent; border: none; }}
-#popfield {{ background: {RAISED}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 8px;
-             padding: 5px 8px; font-size: 12px; selection-background-color: {LIGHT_DIM}; }}
+#popfield {{ background: {_veil(0.06)}; color: {TEXT}; border: 1px solid {_veil(0.10)}; border-radius: 8px;
+             padding: 6px 9px; font-size: 13px; }}
+#popfield:hover {{ border-color: {_veil(0.20)}; }}
 #popfield:focus {{ border-color: {LIGHT}; }}
-#keycap {{ color: {MUTED}; background: {RAISED}; border: 1px solid {BORDER}; border-radius: 4px;
-           padding: 1px 5px; font-size: 10px; }}
-#seg {{ color: {MUTED}; border: 1px solid {BORDER}; border-radius: 7px; padding: 3px 4px; font-size: 11px; }}
-#seg:hover {{ background: {HOVER}; color: {TEXT}; border-color: {FAINT}; }}
-#seg[current="true"] {{ background: {ACCENT}; color: {INK}; border-color: {ACCENT}; font-weight: 600; }}
-#tip {{ background: #12161A; border: 1px solid {BORDER}; border-radius: 8px; }}
-#tiptext {{ color: {TEXT}; font-size: 11px; }}
+#fieldbox {{ background: {_veil(0.06)}; border: 1px solid {_veil(0.10)}; border-radius: 8px; }}
+#fieldbox[focused="true"] {{ border-color: {LIGHT}; }}
+#keycap {{ color: {MUTED}; background: {_veil(0.08)}; border-radius: 5px; padding: 2px 6px; font-size: 11px; }}
+#seg {{ color: {MUTED}; padding: 5px 9px; font-size: 12px; }}
+#seg[current="true"] {{ color: {TEXT}; font-weight: 600; }}
+#pill {{ color: {MUTED}; padding: 5px 10px; font-size: 12px; }}
+#pill[current="true"] {{ color: {TEXT}; }}
+#track {{ background: {_veil(0.05)}; border-radius: 9px; }}
+#tip {{ background: #0E1216; border-radius: 7px; }}
+#tiptext {{ color: {TEXT}; font-size: 12px; }}
 
-QTextBrowser {{ background: transparent; color: {TEXT}; border: none; font-size: 12px;
-                selection-background-color: {LIGHT_DIM}; }}
-#balloon {{ background: {BG}; color: {TEXT}; border: 1px solid {BORDER}; border-radius: 13px;
-            padding: 8px 11px; font-size: 12px; }}
+#balloon {{ background: {BG}; color: {TEXT}; border: 1px solid {_veil(0.12)}; border-radius: 14px;
+            padding: 9px 12px; font-size: 13px; }}
 #camera {{ background: #000000; border-radius: 12px; }}
-QProgressBar {{ background: {BORDER}; border: none; border-radius: 2px; max-height: 4px; }}
+QProgressBar {{ background: {_veil(0.12)}; border: none; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {LIGHT}; border-radius: 2px; }}
-QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px 1px; }}
-QScrollBar::handle:vertical {{ background: {BORDER}; border-radius: 3px; min-height: 28px; }}
-QScrollBar::handle:vertical:hover {{ background: {FAINT}; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px 1px 2px 2px; }}
+QScrollBar::handle:vertical {{ background: {_veil(0.14)}; border-radius: 2px; min-height: 28px; }}
+QScrollBar::handle:vertical:hover {{ background: {_veil(0.34)}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-QScrollBar:horizontal {{ background: transparent; height: 7px; margin: 1px 0; }}
-QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 2px; min-width: 28px; }}
-QScrollBar::handle:horizontal:hover {{ background: {FAINT}; }}
+QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 3px 0 1px 0; }}
+QScrollBar::handle:horizontal {{ background: transparent; border-radius: 2px; min-width: 28px; }}
+#codetext[over="true"] QScrollBar::handle:horizontal {{ background: {_veil(0.18)}; }}
+#codetext QScrollBar::handle:horizontal:hover {{ background: {_veil(0.34)}; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
-QToolTip {{ background: #12161A; color: {TEXT}; border: 1px solid {BORDER}; padding: 5px 8px; font-size: 11px; }}
+QToolTip {{ background: #0E1216; color: {TEXT}; border: none; padding: 5px 8px; font-size: 12px; }}
 """
 
 ICONS = ("menu", "plus", "minimize", "close", "sliders", "newchat", "mic", "send", "stop", "mark", "text", "trash",
          "help", "back", "hand", "cursor", "camera", "volume", "pause", "chat", "power", "spark", "check", "plug",
-         "refresh", "forward", "down", "file", "copy", "name", "globe", "palette", "hidden", "key", "clock")
+         "refresh", "forward", "down", "file", "copy", "name", "globe", "palette", "hidden", "key", "clock",
+         "download")
 
 
 def stylesheet(scale: float) -> str:
-    """A folha de estilo com todos os tamanhos em px multiplicados pela escala."""
+    """A folha de estilo com todos os tamanhos em px multiplicados pela escala, que passa a ser a da interface."""
+    global K
+    K = scale
     return re.sub(r"(\d+)px", lambda m: f"{max(1, round(int(m.group(1)) * scale))}px", _TEMPLATE)
 
 
@@ -422,6 +424,9 @@ def _draw(p: QPainter, name: str, c: QColor) -> None:
     elif name == "clock":  # tarefas agendadas
         p.drawEllipse(QRectF(4, 4, 16, 16))
         _lines(p, (12, 7.6, 12, 12.4), (12, 12.4, 15.2, 14.2))
+    elif name == "download":  # chega e fica: atualização, senhas trazidas de outro navegador
+        _lines(p, (12, 4.5, 12, 14), (8, 10.5, 12, 14.5), (16, 10.5, 12, 14.5), (5.5, 16, 5.5, 19), (5.5, 19, 18.5, 19),
+               (18.5, 19, 18.5, 16))
     elif name == "down":  # este botão abre um menu
         _stroke(p, c, 2.0)
         _lines(p, (6.5, 9.5, 12, 15), (12, 15, 17.5, 9.5))

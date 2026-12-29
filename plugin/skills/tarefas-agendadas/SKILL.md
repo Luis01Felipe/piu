@@ -20,9 +20,10 @@ Uma tarefa roda horas depois, numa conversa que não viu esta, sem ninguém para
 | "de hora em hora" | `hourly`: o minuto de `at` é o que vale |
 | "amanhã às 10" | `once`, com `date` e `at` |
 | "quando a Bia me escrever no WhatsApp" | `message`, com `app="WhatsApp"` e `word="Bia"` |
-| "quando essa página mudar", "quando aparecer Aprovado" | `change`, com `app` = nome da janela ou aba, e `word` se houver |
+| "quando essa página mudar", "quando aparecer Aprovado" | `change`, com `app` = nome do programa ou endereço da página, e `word` se houver |
 | "quando eu mandar" | `manual` |
 
+   `app` é o lugar, e `word` é a pessoa. "Quando a Bia escrever" não basta: descubra onde. Salve com o programa ou a aba aberta, porque aí o Piu guarda o endereço do site, e não o título, que muda com a conversa. A resposta diz o que ele passou a acompanhar.
 4. **Prove.** `task_run` roda na hora. Depois, `tasks_list(name="nome")` mostra o resultado que o usuário leria.
 5. **Conte a ele:** quando roda a próxima vez, que o Piu precisa estar aberto e o computador acordado, e que ela pede o sim antes de enviar. Quem libera para concluir sem perguntar é ele, na tela Tarefas.
 
@@ -60,7 +61,9 @@ A primeira linha da resposta é o que aparece no aviso: uma frase com o que acon
 | Sintoma | Veja |
 |---|---|
 | Não rodou | O mascote estava aberto? O computador dormiu? A tarefa está ligada? Horário perdido roda quando ele volta |
-| Não percebe a mensagem | `app` tem de ser parte do título da janela ou da aba, ou o nome do programa no aviso. `window_list(query="...", tabs=true)` mostra |
+| Não percebe a mensagem | A tela da tarefa diz como o Piu enxerga o lugar agora. Com a aba à mostra numa janela, mesmo coberta por outra, ele lê a conversa. Atrás de outra aba, só percebe pelo aviso do Windows ou pelo número no título |
+| O nome da pessoa não bate | `word` tem de ser como aparece na conversa. Leia a lista com `screen_read` e copie de lá |
+| Guardou só um nome | Abra o programa ou a aba e salve de novo com `task_save(change="nome", app="...")` |
 | `change` dispara demais | A página tem relógio ou contador. Use `word`, ou troque por um horário |
 | Para sempre no mesmo passo | Leia o resultado, faça o passo aqui com o usuário e corrija o pedido |
 

@@ -1,7 +1,7 @@
 """Marcar a tela: o usuário marca retângulos sobre uma captura congelada e comenta cada um.
 
 Funciona como um modo de comentários: cada marcação ganha um número e um texto. O resultado
-vai para o Claude como imagem (captura com as marcações + recorte de cada região) e texto.
+vai para a IA como imagem (captura com as marcações + recorte de cada região) e texto.
 
 Dá para marcar com o mouse (arrastando) ou só com as mãos: a moldura das duas mãos escolhe a
 região e o comentário é ditado. A cobertura não lê a câmera nem o microfone: quem a abre entrega
@@ -12,25 +12,41 @@ from __future__ import annotations
 
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from . import ui
+from .widgets import Button
 
 ACCENT = QColor(ui.LIGHT)  # a luz do peito do mascote: se destaca sobre qualquer tela
 MAX_MARKS = 8
 CAMERA_WIDTH = 240  # largura da câmera mostrada no canto, na marcação pelas mãos
 
+VEIL = QColor(14, 18, 22, 128)  # o que não está marcado escurece no tom do painel
+PLATE = QColor(ui.BG)
+PLATE.setAlpha(238)
+
 BAR_STYLE = f"""
-#bar {{ background: {ui.BG}; border: 1px solid {ui.BORDER}; border-radius: 12px; }}
-QLabel {{ color: {ui.TEXT}; font-size: 12px; }}
-QToolButton {{ color: {ui.TEXT}; background: transparent; border: 1px solid {ui.LINE_STRONG}; border-radius: 7px;
-              padding: 4px 10px; font-size: 12px; }}
-QToolButton:hover {{ background: {ui.HOVER}; }}
-#send {{ background: {ui.ACCENT}; border-color: {ui.ACCENT}; color: {ui.INK}; font-weight: 600; }}
-#send:hover {{ background: {ui.ACCENT_HOVER}; }}
-QLineEdit {{ background: {ui.BG}; color: {ui.TEXT}; border: 2px solid {ui.LIGHT}; border-radius: 9px;
-            padding: 6px 9px; font-size: 13px; selection-background-color: {ui.LIGHT_DIM}; }}
+#bar {{ background: {ui.BG}; border: 1px solid {ui.LINE_STRONG}; border-radius: 14px; }}
+QLabel {{ color: {ui.TEXT}; font-size: 13px; }}
+QToolButton {{ background: transparent; border: none; padding: 6px 11px; font-size: 13px; }}
+#ghost {{ color: {ui.TEXT}; }}
+#ghost:disabled {{ color: {ui.FAINT}; }}
+#primary {{ color: {ui.INK}; font-weight: 600; }}
+#primary:disabled {{ color: {ui.FAINT}; }}
+QLineEdit {{ background: {ui.BG}; color: {ui.TEXT}; border: 2px solid {ui.LIGHT}; border-radius: 10px;
+            padding: 7px 10px; font-size: 13px; selection-background-color: {ui.LIGHT_DIM};
+            selection-color: {ui.TEXT}; }}
 """
+
+
+class CommentEdit(QLineEdit):
+    """O campo do comentário. O Enter que o confirma para aqui: se seguisse para a janela, a marcação já seria enviada."""
+
+    def keyPressEvent(self, event) -> None:
+        super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
+                event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            event.accept()
 
 
 class AnnotationOverlay(QWidget):
@@ -81,14 +97,16 @@ class AnnotationOverlay(QWidget):
         self.btn_mic.setToolTip("Dita o comentário da marcação em edição, ou da última")
         row.addWidget(self.btn_mic)
         self.btn_undo = self._button("Desfazer", self.undo)
-        self.btn_send = self._button("Enviar ao Claude  (Ctrl+Enter)", self.accept)
-        self.btn_send.setObjectName("send")
+        self.btn_send = self._button("Enviar", self.accept, "primary")
+        self.btn_send.setToolTip("Enviar as marcações para a conversa (Ctrl+Enter)")
         row.addWidget(self.btn_undo)
         row.addWidget(self.btn_send)
-        row.addWidget(self._button("Cancelar  (Esc)", self.cancel))
+        self.btn_cancel = self._button("Cancelar", self.cancel)
+        self.btn_cancel.setToolTip("Sair sem enviar (Esc)")
+        row.addWidget(self.btn_cancel)
 
-        self.editor = QLineEdit(self)
-        self.editor.setPlaceholderText("Comentário para o Claude…  Enter confirma")
+        self.editor = CommentEdit(self)
+        self.editor.setPlaceholderText("Escreva o comentário e tecle Enter")
         self.editor.setFixedWidth(340)
         self.editor.returnPressed.connect(self._commit)
         self.editor.hide()
@@ -98,12 +116,10 @@ class AnnotationOverlay(QWidget):
         self.camera.hide()
         self._layout_bar()
 
-    def _button(self, text: str, slot) -> QToolButton:
-        button = QToolButton()
-        button.setText(text)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
+    def _button(self, text: str, slot, name: str = "ghost") -> Button:
+        button = Button(text, name)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        button.clicked.connect(slot)
+        button.clicked.connect(lambda _checked=False: slot())
         return button
 
     def _hint_text(self) -> str:
@@ -345,7 +361,7 @@ class AnnotationOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.drawPixmap(self.rect(), self.shot)
-        p.fillRect(self.rect(), QColor(10, 8, 6, 120))
+        p.fillRect(self.rect(), VEIL)
         ratio = self.shot.width() / max(1, self.width())
         rects = [mark["rect"] for mark in self.marks] + [r for r in (self._drag, self._hand_rect) if r]
         for rect in rects:  # a região marcada aparece sem o escurecimento
@@ -361,7 +377,7 @@ class AnnotationOverlay(QWidget):
         if self._hand_rect and self._hand_progress > 0:  # a barra enche enquanto a moldura fica parada
             rect = self._hand_rect
             top = rect.bottom() + 5 if rect.bottom() + 12 < self.height() else rect.top() - 10
-            p.fillRect(QRect(rect.left(), top, rect.width(), 5), QColor(33, 30, 27, 200))
+            p.fillRect(QRect(rect.left(), top, rect.width(), 5), PLATE)
             p.fillRect(QRect(rect.left(), top, int(rect.width() * self._hand_progress), 5), ACCENT)
         p.end()
 
@@ -431,7 +447,7 @@ def draw_marks(p: QPainter, marks: list[tuple[QRect, str]], scale: float) -> Non
             width = p.fontMetrics().horizontalAdvance(text) + 14
             label = QRect(tag.right() + 5, tag.top(), width, badge)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(33, 30, 27, 235))
+            p.setBrush(PLATE)
             p.drawRoundedRect(label, 6, 6)
             p.setPen(QColor(ui.TEXT))
             p.drawText(label, Qt.AlignmentFlag.AlignCenter, text)
@@ -457,7 +473,7 @@ def plain_capture(image: QImage, max_edge: int) -> tuple[bytes, QImage]:
 
 
 def build_message(result: dict, monitor: int | None, max_edge: int) -> dict:
-    """Transforma as marcações em texto + imagens para o Claude.
+    """Transforma as marcações em texto + imagens para a IA.
 
     Devolve {"text", "images" (bytes JPEG), "preview" (QImage pequena), "label"}.
     """

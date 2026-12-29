@@ -18,7 +18,7 @@ from mcp.types import ImageContent, TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import (
-    __version__, control, desks, finder, guides, hands, history, memory, quiet, screen, system, tasks, uia,
+    __version__, control, desks, finder, guides, hands, history, memory, places, quiet, screen, system, tasks, uia,
     updater, win32_input,
 )
 from . import steps as steps_mod
@@ -1191,9 +1191,10 @@ def task_save(
     at: Annotated[str, Field(description="HH:MM.")] = "",
     day: Annotated[Optional[int], Field(ge=0, le=6, description="weekly: 0 = segunda, 6 = domingo.")] = None,
     date: Annotated[str, Field(description="once: AAAA-MM-DD.")] = "",
-    app: Annotated[str, Field(description="message, change: o programa, a janela ou a aba, como WhatsApp.")] = "",
-    word: Annotated[Optional[str], Field(description="message, change: só quando aparecer isto, como o nome de quem "
-                                                     "escreveu.")] = None,
+    app: Annotated[str, Field(description="message, change: o programa ou o site, como WhatsApp, ou o endereço dele. Com ele "
+                                          "aberto, o Piu guarda a identidade, e não o título da aba, que muda.")] = "",
+    word: Annotated[Optional[str], Field(description="message: o nome de quem escreve, como aparece na conversa. change: o "
+                                                     "texto que precisa aparecer.")] = None,
     on: Annotated[Optional[bool], Field(description="Liga ou desliga.")] = None,
     change: Annotated[str, Field(description="Para mudar uma tarefa que já existe: o nome dela. Mande só o que muda.")] = "",
 ) -> str:
@@ -1209,8 +1210,11 @@ def task_save(
         given["word"] = ""
     store = tasks.Store(rt().settings.log_dir)
     try:
-        if change:
-            old = _task(change)
+        old = _task(change) if change else None
+        event = when or (old.when if old else "")
+        if app and event in tasks.EVENTS:
+            given |= _followed(app, event, word if word is not None else old.word if old else "")
+        if old:
             # o "pode concluir sem perguntar" valia para o pedido que ele leu, não para o que a IA escreveu agora
             keeps = old.act and not set(given) & {"prompt", "when", "app", "word"}
             task = store.save(dataclasses.replace(old, **given, act=keeps))
@@ -1221,11 +1225,29 @@ def task_save(
     said = f"Tarefa “{task.name}” {'mudada' if change else 'criada'}. {tasks.spoken_when(task)}."
     if task.next:
         said += f" Próxima vez: {tasks.moment(task.next, datetime.now())}."
+    if task.event and app:
+        said += (f" Acompanha {task.site or task.exe}." if task.site or task.exe else
+                 f" “{task.app}” não está aberto com esse nome: vale o que aparecer no título. Com ele aberto, salve de novo "
+                 "para guardar o endereço." if not task.tab else " Quando a aba vier à frente, guardo o endereço dela.")
     if not task.on:
         said += " Está desligada."
     if not ipc.alive(rt().settings.log_dir):
         said += " O mascote está fechado: ela só roda com ele aberto."
     return said
+
+
+def _followed(app: str, when: str, word: str) -> dict:
+    """A identidade do que a pessoa chamou por este nome. Um nome que só está no título é o de quem escreve."""
+    try:
+        place = places.Eyes().named(app, pages=when == "change")
+    except OSError:
+        place = None
+    if place is None:
+        return {"app": app, "site": "", "exe": "", "tab": ""}
+    found = {"app": place.name, "site": place.site, "exe": place.exe, "tab": place.tab}
+    if when == "message" and not word and place.site and not places.site_of(app) and not tasks.mentions(place.name, app):
+        found["word"] = app
+    return found
 
 
 @tool(title="Rodar uma tarefa agora")

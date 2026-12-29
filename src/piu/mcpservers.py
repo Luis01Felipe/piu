@@ -280,7 +280,7 @@ def secrets_line(entry: dict) -> str:
         parts.append("Cabeçalhos: " + ", ".join(f"{k}: {MASK}" for k in entry["headers"]))
     if entry.get("cwd"):
         parts.append(f"Pasta: {entry['cwd']}")
-    return "  ·  ".join(parts)
+    return "\n".join(parts)
 
 
 def scrub(text: str, entry: dict | None) -> str:
@@ -500,10 +500,10 @@ def status_text(settings: Settings, server: Server, local: bool) -> str:
         return "Desligado"
     current = status(server.name)
     if current is None:
-        return "Ligado" if local else "Ligado · abre no Ollama e no LM Studio"
+        return "Ligado" if local else "Ligado, abre no Ollama e no LM Studio"
     state, detail, tools = current
     if state == "ok":
-        return f"Conectado · {tools} {'ferramenta' if tools == 1 else 'ferramentas'}"
+        return f"Conectado, {tools} {'ferramenta' if tools == 1 else 'ferramentas'}"
     if state == "opening":
         return "Abrindo…"
     return f"Erro: {detail}" if detail else "Erro"
@@ -516,4 +516,4 @@ def short_status(settings: Settings, server: Server, local: bool) -> str:
     current = status(server.name)
     if current is None or current[0] == "opening":
         return "Ligado"
-    return f"Conectado · {current[2]}" if current[0] == "ok" else "Erro"
+    return f"Conectado, {current[2]}" if current[0] == "ok" else "Erro"

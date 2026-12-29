@@ -362,15 +362,15 @@ class CodexBackend(Backend):
             command = params.get("command") or item.get("command") or ""
             if isinstance(command, list):
                 command = " ".join(map(str, command))
-            ok = await self.host.approve("PowerShell", describe("PowerShell", {"command": command}),
+            ok = await self.host.approve("PowerShell", describe("PowerShell", {"command": command}, full=True),
                                          {"command": command})
             return {"decision": "accept" if ok else "decline"}
         if method == "item/fileChange/requestApproval":
-            ok = await self.host.approve("Edit", summarize(item) or "Editar arquivos")
+            ok = await self.host.approve("Edit", changes(item))
             return {"decision": "accept" if ok else "decline"}
         if method == "mcpServer/elicitation/request":
             server = str(params.get("serverName") or "MCP")
-            text = " ".join(str(params.get("message") or f"Usar uma ferramenta de {server}").split())
+            text = str(params.get("message") or f"Usar uma ferramenta de {server}").strip()
             # O pedido não diz qual ferramenta é: ela vem da chamada em andamento. Sem saber qual é,
             # ou se ela for difícil de desfazer, quem confirma é o usuário, mesmo no modo automático.
             call = item if item.get("type") == "mcpToolCall" else next(
@@ -381,11 +381,13 @@ class CodexBackend(Backend):
                 return {"action": "accept", "content": {}}
             unsure = call is None or risky(f"mcp__{server}__{call.get('tool')}",
                                            arguments if isinstance(arguments, dict) else None)
-            ok = await self.host.approve(f"mcp__{server}", text[:200], must_ask=unsure)
+            if call and isinstance(arguments, dict) and arguments:  # a mensagem do servidor não traz os dados da chamada
+                text += "\n" + describe(f"mcp__{server}__{call.get('tool')}", arguments, full=True)
+            ok = await self.host.approve(f"mcp__{server}", text, must_ask=unsure)
             return {"action": "accept", "content": {}} if ok else {"action": "decline"}
         if method in ("execCommandApproval", "applyPatchApproval"):  # protocolo antigo
             command = params.get("command") or []
-            summary = (describe("PowerShell", {"command": " ".join(map(str, command))})
+            summary = (describe("PowerShell", {"command": " ".join(map(str, command))}, full=True)
                        if method == "execCommandApproval" else "Editar arquivos")
             ok = await self.host.approve("PowerShell" if method == "execCommandApproval" else "Edit", summary,
                                          {"command": " ".join(map(str, command))}
@@ -418,6 +420,15 @@ def parse_model(item: dict) -> ModelInfo | None:
         efforts=efforts, default_effort=str(item.get("defaultReasoningEffort") or ""),
         is_default=bool(item.get("isDefault")),
     )
+
+
+def changes(item: dict) -> str:
+    """Os arquivos que o Codex quer mudar, com o caminho inteiro e o que muda em cada um, para quem vai permitir."""
+    told = []
+    for change in item.get("changes") or []:
+        if isinstance(change, dict) and change.get("path"):
+            told.append("\n".join(part for part in (str(change["path"]), str(change.get("diff") or "").strip()) if part))
+    return "Editar arquivos" + (":\n" + "\n\n".join(told) if told else "")
 
 
 def summarize(item: dict) -> str:

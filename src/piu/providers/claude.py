@@ -531,7 +531,8 @@ class ClaudeBackend(Backend):
                 return PermissionResultDeny(message="O usuário não respondeu à pergunta. Não insista: siga com a "
                                                     "opção mais segura ou pergunte de outro jeito, em texto.")
             return PermissionResultAllow(updated_input={**args, "answers": answers})
-        if free(tool, args) or await self.host.approve(tool, describe(tool, args), args, must_ask=bool(self._native)):
+        if free(tool, args) or await self.host.approve(tool, describe(tool, args, full=True), args,
+                                                         must_ask=bool(self._native)):
             return PermissionResultAllow(updated_input=args)
         return PermissionResultDeny(message="O usuário não aprovou esta ação. Não insista; pergunte o que ele prefere.")
 

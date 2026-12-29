@@ -7,6 +7,7 @@ o provedor só traduz. Para os modelos locais, o agente é o deste projeto (``lo
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -145,8 +146,8 @@ veio e olhe a tela você mesmo antes de pedir de novo.
 Entenda o pedido sem fazer o usuário repetir:
 - Antes de perguntar, olhe. Se a resposta pode estar na tela, num arquivo ou numa conversa guardada, veja \
 primeiro. Pergunte só o que não dá para descobrir.
-- Leia o pedido pelo sentido mais provável e aja. "Fala com o Gabriel" numa conversa aberta é responder à \
-última mensagem dele. "Manda pra ele" é enviar. "Nessa janela" e "aqui" são a janela do monitor em que você \
+- Leia o pedido pelo sentido mais provável e aja. "Fala com a Bia" numa conversa aberta é responder à \
+última mensagem dela. "Manda pra ele" é enviar. "Nessa janela" e "aqui" são a janela do monitor em que você \
 está (bloco de contexto), não outra.
 - Não peça licença para cada passo do que o usuário já pediu. Confirme só o que é difícil de desfazer, como \
 enviar uma mensagem a outra pessoa ou apagar algo, e confirme uma vez, com o texto final na mão.
@@ -414,7 +415,7 @@ def _first_question(args: dict) -> str:
     return str(args.get("question") or "")
 
 
-def _describe_task(a: dict) -> str:
+def _describe_task(a: dict, full: bool = False) -> str:
     """A tarefa inteira, para o usuário aprovar o que vai acontecer sem ele olhando."""
     from ..tasks import Task, TaskError, spoken_when
 
@@ -423,25 +424,31 @@ def _describe_task(a: dict) -> str:
         when = spoken_when(Task("", "", **{key: a[key] for key in ("when", "at", "day", "date", "app", "word") if a.get(key)}))
     except (TaskError, TypeError, KeyError, IndexError, ValueError):
         when = str(a.get("when", ""))
-    parts = [head, *([when] if a.get("when") else []), *([str(a["prompt"])[:900]] if a.get("prompt") else [])]
+    parts = [head, *([when] if a.get("when") else []), *([str(a["prompt"])[:None if full else 900]] if a.get("prompt") else [])]
     if a.get("on") is not None:
         parts.append("Ligada" if a["on"] else "Desligada")
     return "\n".join(parts)
 
 
-def describe(tool: str, args: dict) -> str:
-    """Resumo curto, em português, do que uma chamada de ferramenta faz."""
+def describe(tool: str, args: dict, full: bool = False) -> str:
+    """O que uma chamada de ferramenta faz, em português. Curto, para a lista de ações; com ``full``, sem cortar nada e com
+    o comando ou o texto a partir da segunda linha: é o que a pessoa lê antes de permitir."""
     name = tool.removeprefix(PREFIX)
 
     def clip(value, size: int = 70) -> str:
+        if full:
+            return str(value).strip()
         text = str(value).replace("\n", " ")
         return text if len(text) <= size else text[: size - 1] + "…"
+
+    def told(label: str, value, size: int = 160) -> str:
+        return f"{label}:\n{str(value).strip()}" if full else f"{label}: {clip(value, size)}"
 
     a = args or {}
     if name == "run_steps":
         from ..steps import describe_all
 
-        return describe_all(a.get("steps"), where=a.get("where"))
+        return describe_all(a.get("steps"), where=a.get("where"), full=full)
     at = f" em ({a.get('x')}, {a.get('y')})" if a.get("x") is not None else ""
     if a.get("on"):
         at = f" em “{clip(a['on'], 50)}”"
@@ -450,33 +457,37 @@ def describe(tool: str, args: dict) -> str:
     clicks = {2: " duas vezes", 3: " três vezes"}.get(a.get("clicks"), "")
     button = {"right": " com o botão direito", "middle": " com o botão do meio"}.get(a.get("button"), "")
     path = clip(a.get("file_path", a.get("path", "")), 60)
+    enter = " e teclar Enter" if a.get("press_enter") else ""
+    helper = a.get("prompt", a.get("task", "")) if full else a.get("description", a.get("prompt", a.get("task", "")))
     table = {
-        "Bash": f"Executar no terminal: {clip(a.get('command', ''), 160)}",
-        "PowerShell": f"Executar no PowerShell: {clip(a.get('command', ''), 160)}",
+        "Bash": told("Executar no terminal", a.get("command", "")),
+        "PowerShell": told("Executar no PowerShell", a.get("command", "")),
         "Read": f"Ler {path}",
-        "Write": f"Gravar o arquivo {path}",
-        "Edit": f"Editar o arquivo {path}",
+        "Write": told(f"Gravar o arquivo {path}", a.get("content", "")) if full else f"Gravar o arquivo {path}",
+        "Edit": told(f"Editar o arquivo {path}", f"Sai:\n{a.get('old_string', '')}\n\nEntra:\n{a.get('new_string', '')}")
+        if full else f"Editar o arquivo {path}",
         "Glob": f"Procurar arquivos: {clip(a.get('pattern', ''))}",
         "Grep": f"Procurar texto: {clip(a.get('pattern', ''))}",
         "WebSearch": f"Pesquisar na web: {clip(a.get('query', ''))}",
         "WebFetch": f"Abrir a página {clip(a.get('url', ''))}",
         "Skill": f"Usar a skill {clip(a.get('skill', a.get('name', '')), 50)}",
-        "Monitor": f"Acompanhar em segundo plano: {clip(a.get('description', a.get('command', '')), 120)}",
+        "Monitor": told("Acompanhar em segundo plano", a.get("command", "") if full else
+                        a.get("description", a.get("command", "")), 120),
         "TaskStop": "Parar uma tarefa em segundo plano",
         "ToolSearch": f"Procurar ferramentas: {clip(a.get('query', ''))}",
         "AskUserQuestion": f"Perguntar: {clip(_first_question(a), 110)}",
-        "Task": f"Delegar a um subagente: {clip(a.get('description', a.get('prompt', a.get('task', ''))), 90)}",
-        "Agent": f"Delegar a um subagente: {clip(a.get('description', a.get('prompt', a.get('task', ''))), 90)}",
+        "Task": told("Delegar a um subagente", helper, 90),
+        "Agent": told("Delegar a um subagente", helper, 90),
         "screenshot": "Ver a tela",
         "screen_zoom": "Ampliar um trecho da tela",
         "screen_info": "Consultar os monitores",
         "cursor_position": "Ver onde está o cursor",
         "mouse_move": f"Mover o cursor{at}",
         "mouse_click": f"Clicar{clicks}{button}{at}{inside}",
-        "mouse_drag": "Arrastar com o mouse",
+        "mouse_drag": told("Arrastar com o mouse", _pairs(a, full=True)) if full and a else "Arrastar com o mouse",
         "mouse_scroll": "Rolar a página",
-        "type_text": f"Digitar{into}{inside}: “{clip(a.get('text', ''))}”" + (" e teclar Enter" if a.get("press_enter")
-                                                                            else ""),
+        "type_text": told(f"Digitar{into}{inside}{enter}", a.get("text", "")) if full else
+        f"Digitar{into}{inside}: “{clip(a.get('text', ''))}”{enter}",
         "press_keys": f"Pressionar {clip(a.get('keys', ''))}{inside}",
         "screen_find": f"Procurar “{clip(a.get('query', ''), 50)}” na janela",
         "screen_read": "Ler o texto da janela" + (f" “{clip(a['window'], 40)}”" if a.get("window") else ""),
@@ -486,7 +497,8 @@ def describe(tool: str, args: dict) -> str:
         "file_search": f"Procurar arquivos: {clip(a.get('query') or a.get('content') or a.get('kind', ''), 60)}",
         "guide": f"Ler o guia {clip(a.get('topic', ''), 40)}".rstrip(),
         "clipboard_get": "Ler a área de transferência",
-        "clipboard_set": f"Copiar para a área de transferência: “{clip(a.get('text', ''))}”",
+        "clipboard_set": told("Copiar para a área de transferência", a.get("text", "")) if full else
+        f"Copiar para a área de transferência: “{clip(a.get('text', ''))}”",
         "window_list": "Listar as janelas abertas",
         "window_focus": f"Trazer a janela “{clip(a.get('window', a.get('title', '')), 40)}” para a frente",
         "window_action": f"Janela: {a.get('action', '')} “{clip(a.get('window', a.get('title', '')), 40)}”",
@@ -510,7 +522,7 @@ def describe(tool: str, args: dict) -> str:
         "memory_save": f"Guardar na memória: {clip(a.get('fact', ''))}",
         "memory_list": "Ver a memória",
         "tasks_list": "Ver as tarefas agendadas",
-        "task_save": _describe_task(a),
+        "task_save": _describe_task(a, full),
         "task_run": f"Rodar agora a tarefa “{clip(a.get('name', ''), 60)}”",
         "task_delete": f"Apagar a tarefa “{clip(a.get('name', ''), 60)}”",
         "memory_forget": f"Esquecer da memória: {clip(a.get('text', ''))}",
@@ -520,15 +532,24 @@ def describe(tool: str, args: dict) -> str:
     if name.startswith("mcp__claude-in-chrome__"):  # o navegador da extensão Claude in Chrome
         action = name.split("__", 2)[2]
         if action in BROWSER_LABELS:
+            if full and a:  # o rótulo diz o gesto; os dados dele vêm inteiros embaixo
+                return f"Agir no navegador:\n{action.replace('_', ' ')}\n{_pairs(a, full=True)}"
             return BROWSER_LABELS[action](a, clip)
     if name.startswith("mcp__") and name.count("__") >= 2:  # ferramenta de outro servidor MCP
         _, server, rest = name.split("__", 2)
         name = f"{server}: {rest}"
+    if full and a:
+        return f"Usar {name.replace('_', ' ')}:\n{_pairs(a, full=True)}"
     return f"{name.replace('_', ' ')} ({_pairs(a)})" if a else name.replace("_", " ")
 
 
-def _pairs(args: dict, size: int = 70) -> str:
-    """Os argumentos como "chave: valor", que se lê melhor do que JSON. Só os valores simples entram."""
+def _pairs(args: dict, size: int = 70, full: bool = False) -> str:
+    """Os argumentos como "chave: valor", que se lê melhor do que JSON. Só os valores simples entram; com ``full``, entra
+    tudo, um por linha."""
+    if full:
+        return "\n".join(f"{key.replace('_', ' ')}: " + (json.dumps(value, ensure_ascii=False, indent=1)
+                                                         if isinstance(value, (dict, list)) else str(value))
+                         for key, value in args.items())
     shown = []
     for key, value in args.items():
         if isinstance(value, (dict, list)):

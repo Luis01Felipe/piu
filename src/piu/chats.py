@@ -60,7 +60,7 @@ class ChatStore:
         for name in names:
             chat = self.load(name[:-5])
             if chat:
-                count = sum(1 for m in chat.get("messages", []) if m.get("role") in ("user", "claude"))
+                count = sum(1 for m in chat.get("messages", []) if m.get("role") in ("user", "claude", "assistant"))
                 out.append({"id": chat["id"], "title": chat.get("title") or "Conversa",
                             "updated": chat.get("updated", 0), "count": count})
         out.sort(key=lambda item: item["updated"], reverse=True)

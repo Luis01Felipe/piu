@@ -11,18 +11,11 @@ import os
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPlainTextEdit,
-    QScrollArea,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QToolButton, QVBoxLayout, QWidget
 
 from . import mcpservers, ui
+from .richtext import TextBox
+from .widgets import FieldBox, HoverRow, Scroll, Switch, plain
 
 LOCAL_PROVIDERS = ("ollama", "lmstudio")
 
@@ -73,68 +66,47 @@ def dot_color(settings, server: mcpservers.Server) -> str:
 class McpPage(QWidget):
     """A página. ``owner`` é o Companion: dá a escala, os botões no estilo do painel, o chat e os avisos."""
 
-    def __init__(self, owner, switch_cls, click_frame_cls) -> None:
+    def __init__(self, owner, elide_cls) -> None:
         super().__init__()
         self.owner = owner
         self.settings = owner.settings
-        self._switch_cls, self._click_cls = switch_cls, click_frame_cls
+        self._elide = elide_cls
         self.pending: dict[str, dict] = {}  # o que foi colado e espera "Ativar"
         self.rows: dict[str, tuple] = {}  # nome -> (luz, linha de estado, servidor)
         S = owner.S
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(S(6))
-        box.addLayout(owner._page_header("MCPs"))
+        scroll = Scroll(gap=8)
+        column = scroll.column
 
-        scroll = QScrollArea()
-        scroll.setObjectName("chatview")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.viewport().setAutoFillBackground(False)
-        body = QWidget()
-        body.setObjectName("listbody")
-        column = QVBoxLayout(body)
-        column.setContentsMargins(0, 0, S(8), 0)
-        column.setSpacing(S(8))
-
-        intro = QLabel("Ferramentas extras para o Ollama e o LM Studio. Os servidores do Claude Code, do app do "
-                       "Claude e do LM Studio já aparecem na lista, desligados até você ligar.")
-        intro.setObjectName("note")
+        intro = plain("Ferramentas extras para o Ollama e o LM Studio. Os servidores do Claude Code, do app do "
+                      "Claude e do LM Studio já aparecem na lista, desligados até você ligar.", "note")
         intro.setWordWrap(True)
+        intro.setContentsMargins(S(10), 0, S(10), 0)
         column.addWidget(intro)
 
         # ---- colar: campo, conferir e o erro em português
-        paste = QFrame()
-        paste.setObjectName("composer")
-        paste_box = QVBoxLayout(paste)
-        paste_box.setContentsMargins(S(10), S(8), S(8), S(8))
-        paste_box.setSpacing(S(6))
         self.field = QPlainTextEdit()
         self.field.setObjectName("mcpfield")
         self.field.setPlaceholderText('Cole aqui o JSON do servidor: {"mcpServers": {...}}, {"nome": {...}} '
                                       "ou o comando claude mcp add-json")
         self.field.setFixedHeight(S(64))
-        self.field.setStyleSheet(f"font-family: \"Cascadia Mono\", \"Consolas\"; font-size: {S(11)}px;")
+        self.field.document().setDocumentMargin(0)
         self.field.textChanged.connect(self._clear_error)
-        paste_box.addWidget(self.field)
+        column.addWidget(FieldBox(self.field))
         actions = QHBoxLayout()
-        actions.setSpacing(S(6))
-        self.error = QLabel("")
-        self.error.setWordWrap(True)
-        self.error.setStyleSheet(f"color: {ui.DANGER}; font-size: {S(11)}px;")
-        self.error.hide()
-        self.info = QLabel("")
-        self.info.setWordWrap(True)
-        self.info.setStyleSheet(f"color: {ui.MUTED}; font-size: {S(11)}px;")
-        self.info.hide()
+        actions.setContentsMargins(S(10), 0, 0, 0)
+        actions.setSpacing(S(10))
+        self.error, self.info = plain("", "error"), plain("", "hint")
+        for label in (self.error, self.info):
+            label.setWordWrap(True)
+            label.hide()
         actions.addWidget(self.error, 1)
         actions.addWidget(self.info, 1)
         self.btn_check = owner._text_button("Conferir", "ghost", self.check,
                                             "Lê o JSON e mostra o que o servidor vai rodar, antes de ativar")
         actions.addWidget(self.btn_check, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
-        paste_box.addLayout(actions)
-        column.addWidget(paste)
+        column.addLayout(actions)
 
         # ---- conferência: o comando mascarado, os nomes das variáveis e o aviso
         self.review = QFrame()
@@ -145,20 +117,33 @@ class McpPage(QWidget):
         self.review.hide()
         column.addWidget(self.review)
 
-        section = QLabel("Servidores")
-        section.setObjectName("section")
-        section.setContentsMargins(S(4), S(4), 0, 0)
+        section = plain("Servidores", "section")
+        section.setContentsMargins(S(10), S(4), 0, 0)
         column.addWidget(section)
         self.list_box = QVBoxLayout()
-        self.list_box.setSpacing(S(3))
+        self.list_box.setSpacing(S(1))
         column.addLayout(self.list_box)
         column.addStretch(1)
-        scroll.setWidget(body)
         box.addWidget(scroll, 1)
 
         self._timer = QTimer(self)  # o estado (abrindo, conectado, erro) muda na linha da conversa
         self._timer.timeout.connect(self.update_status)
         self._timer.start(1000)
+
+    def keep(self) -> str:
+        """O JSON colado, para a página refeita noutro tamanho."""
+        return self.field.toPlainText()
+
+    def restore(self, pasted: str) -> None:
+        self.field.setPlainText(pasted)
+
+    def set_width(self) -> None:
+        """O painel mudou de largura: o comando em conferência acompanha."""
+        for what in self.review.findChildren(TextBox):
+            what.fit(self._room())
+
+    def _room(self) -> int:
+        return self.owner.view.content_width - 2 - 2 * self.owner.S(12)
 
     # ------------------------------------------------------------------ dados
     @property
@@ -181,11 +166,10 @@ class McpPage(QWidget):
         self.rows = {}
         found = self.servers()
         if not found:
-            empty = QLabel("Nenhum servidor ainda. Cole um JSON acima ou configure servidores no Claude Code ou "
-                           "no LM Studio.")
-            empty.setObjectName("note")
+            empty = plain("Nenhum servidor ainda. Cole um JSON acima ou configure servidores no Claude Code ou "
+                          "no LM Studio.", "note")
             empty.setWordWrap(True)
-            empty.setContentsMargins(S(4), 0, 0, 0)
+            empty.setContentsMargins(S(10), 0, S(10), 0)
             self.list_box.addWidget(empty)
         for server in found:
             self.list_box.addWidget(self._row(server))
@@ -193,40 +177,42 @@ class McpPage(QWidget):
     def _row(self, server: mcpservers.Server) -> QWidget:
         S = self.owner.S
         on = mcpservers.is_enabled(self.settings, server)
-        item = self._click_cls()
+        item = HoverRow()
         item.setObjectName("chatitem")
+        item.setAccessibleName(server.name)
         item.setProperty("current", "false")
         item.setProperty("server", server.name)
         row = QHBoxLayout(item)
-        row.setContentsMargins(S(10), S(7), S(6), S(7))
-        row.setSpacing(S(8))
+        row.setContentsMargins(S(10), S(7), S(10), S(8))
+        row.setSpacing(S(9))
         dot = Dot(S(9))
         dot.set_color(dot_color(self.settings, server))
-        row.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+        column = QVBoxLayout()  # a luz fica na altura do nome
+        column.setContentsMargins(0, S(5), 0, 0)
+        column.addWidget(dot)
+        column.addStretch(1)
+        row.addLayout(column)
         texts = QVBoxLayout()
-        texts.setSpacing(1)
-        title = QLabel(server.name)
+        texts.setSpacing(S(1))
+        title = self._elide(server.name)
         title.setObjectName("itemtitle")
         texts.addWidget(title)
-        command = QLabel(server.command())
-        command.setStyleSheet(f"color: {ui.FAINT}; font-family: \"Cascadia Mono\", \"Consolas\"; "
-                              f"font-size: {S(10)}px;")
-        command.setWordWrap(True)
-        command.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        command = self._elide()  # numa linha: um caminho comprido não alarga a página. Inteiro, ele está na dica
+        command.setObjectName("serverline")
+        command.set_full(server.command())
         texts.addWidget(command)
-        meta = QLabel("")
-        meta.setObjectName("itemdate")
+        meta = plain("", "itemdate")
         meta.setWordWrap(True)
         texts.addWidget(meta)
         row.addLayout(texts, 1)
-        switch = self._switch_cls(on, self.owner.k)
-        row.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
         if server.own:
             remove = self.owner._icon_button("trash", "Remover este servidor", None, 14, ui.FAINT)
             remove.setObjectName("delete")
             remove.clicked.connect(lambda _checked=False, b=remove, n=server.name: self._ask_remove(b, n))
             row.addWidget(remove, 0, Qt.AlignmentFlag.AlignVCenter)
-        tip = (f"De: {server.source}. Clique para {'desligar' if on else 'ligar'}."
+            item.reveal(remove)
+        row.addWidget(Switch(on, self.owner.k), 0, Qt.AlignmentFlag.AlignVCenter)
+        tip = (f"{server.command()}\nDe: {server.source}. Clique para {'desligar' if on else 'ligar'}."
                + ("" if server.own else " Para tirar da lista, remova no programa de onde ele vem."))
         self.owner.tips.attach(item, tip)
         item.clicked.connect(lambda n=server.name: self._show_info(self.toggle(n)))
@@ -236,7 +222,7 @@ class McpPage(QWidget):
 
     def _fill_meta(self, meta: QLabel, server: mcpservers.Server) -> None:
         state = mcpservers.status_text(self.settings, server, self.local)
-        meta.setText(f"{server.source}  ·  {state}")
+        meta.setText(f"{server.source[:1].upper()}{server.source[1:]}. {state}")
 
     def update_status(self) -> None:
         if not self.isVisible():
@@ -344,30 +330,24 @@ class McpPage(QWidget):
             _drop(self.review_box.takeAt(0))
         known = {s.name for s in self.servers() if s.own}
         count = len(self.pending)
-        title = QLabel("Conferir antes de ativar" if count == 1 else f"Conferir {count} servidores antes de ativar")
-        title.setObjectName("problemtitle")
-        self.review_box.addWidget(title)
+        title = "Conferir antes de ativar" if count == 1 else f"Conferir {count} servidores antes de ativar"
+        self.review_box.addWidget(plain(title, "problemtitle"))
         remote = False
         for name, entry in self.pending.items():
-            label = QLabel(name + ("  (substitui o que já existe)" if name in known else ""))
-            label.setObjectName("itemtitle")
+            action = "abre este endereço" if entry["type"] != "stdio" else "roda este comando"
+            label = plain(f"{name} {action}" + (", no lugar do que já existe:" if name in known else ":"), "asks")
+            label.setWordWrap(True)
             self.review_box.addWidget(label)
-            what = QLabel(("Abre: " if entry["type"] != "stdio" else "Roda: ") + mcpservers.command_line(entry))
-            what.setObjectName("problemdetail")
-            what.setWordWrap(True)
+            what = TextBox("commandbox", "command", (S(10), S(8), S(10), S(8)))
+            lines = [mcpservers.command_line(entry), mcpservers.secrets_line(entry)]
+            what.write("\n".join(line for line in lines if line))
             self.review_box.addWidget(what)
-            secrets = mcpservers.secrets_line(entry)
-            if secrets:
-                hidden = QLabel(secrets)
-                hidden.setObjectName("itemdate")
-                hidden.setWordWrap(True)
-                self.review_box.addWidget(hidden)
+            what.fit(self._room())
             remote = remote or entry["type"] != "stdio"
         warning = mcpservers.WARNING
         if remote:
             warning += " Servidores com endereço na internet recebem o que a IA mandar para eles."
-        note = QLabel(warning)
-        note.setObjectName("problembody")
+        note = plain(warning, "problembody")
         note.setWordWrap(True)
         self.review_box.addWidget(note)
         buttons = QHBoxLayout()

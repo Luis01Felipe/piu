@@ -1171,7 +1171,7 @@ async def _mcp_servers(server: FakeServer, port: int) -> None:
         check("o estado de cada um fica para a aba", mcpservers.status("extra") == ("ok", "", 2)
               and mcpservers.status("quebrado")[0] == "error", str(mcpservers.status("extra")))
         check("a lista mostra conectado e erro",
-              mcpservers.status_text(settings, found["extra"], True) == "Conectado · 2 ferramentas"
+              mcpservers.status_text(settings, found["extra"], True) == "Conectado, 2 ferramentas"
               and mcpservers.status_text(settings, found["quebrado"], True).startswith("Erro: "))
         text, _ = await pool.call("extra", "ambiente", {})
         check("as variáveis de env chegam ao servidor", text == "chave recebida", text)
@@ -1262,7 +1262,7 @@ async def _codex() -> None:
           kinds == ["localImage", "skill", "text"] and turn["input"][2]["text"] == "$planilha some a coluna B"
           and turn["model"] == "gpt-5.2" and turn["effort"] == "high" and os.path.isfile(turn["input"][0]["path"]), str(turn)[:300])
     check("o pedido de aprovação do Codex chega ao usuário",
-          host.asked == [("PowerShell", "Executar no PowerShell: Remove-Item teste.txt")], str(host.asked))
+          host.asked == [("PowerShell", "Executar no PowerShell:\nRemove-Item teste.txt")], str(host.asked))
     check("o comando do Codex vai inteiro no pedido, para o modo automático reconhecer o que é arriscado",
           host.calls == [("PowerShell", {"command": "Remove-Item teste.txt"}, False)], str(host.calls))
     for tool, unsure in (("mouse_click", False), ("process_kill", True)):
@@ -1380,7 +1380,7 @@ def test_chat_session() -> None:
         check("o modelo e a inteligência escolhidos vão no pedido",
               server.requests[0]["body"]["model"] == "gpt-oss:20b" and server.requests[0]["body"]["think"] == "low")
         check("“Sempre” vale para a mesma ferramenta até o fim da conversa",
-              seen["ask"] == [("type_text", "Digitar: “a”")], str(seen["ask"]))
+              seen["ask"] == [("type_text", "Digitar:\na")], str(seen["ask"]))
 
         # ---- modo automático: só o que é difícil de desfazer chega ao usuário
         chat.reset()  # conversa nova: o "Sempre" de antes não vale mais
@@ -1398,7 +1398,7 @@ def test_chat_session() -> None:
         chat.send("digite c e apague o temporário", context="Tela: você está no monitor 1, o único.")
         check("o turno no modo automático termina", pump(lambda: bool(seen["done"])), str(seen["done"]))
         check("no modo automático, digitar não pergunta e apagar ainda pede a confirmação",
-              seen["ask"] == [("PowerShell", "Executar no PowerShell: Remove-Item piu-nao-existe.tmp")], str(seen["ask"]))
+              seen["ask"] == [("PowerShell", "Executar no PowerShell:\nRemove-Item piu-nao-existe.tmp")], str(seen["ask"]))
         said = [m["content"] for m in server.requests[0]["body"]["messages"] if m["role"] == "user"][-1]
         check("o contexto do mascote vai junto com a mensagem, depois do texto",
               said.startswith("digite c e apague o temporário") and said.rstrip().endswith("</contexto-do-mascote>")

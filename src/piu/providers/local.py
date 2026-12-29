@@ -342,7 +342,7 @@ class LocalBackend(Backend):
         known = {spec["name"] for spec in self._tools(None, depth)}
         if name not in known:
             return f"Ferramenta desconhecida: {name}. Use só as ferramentas oferecidas.", []
-        if self._needs_approval(name, args) and not await self.host.approve(name, summary, args):
+        if self._needs_approval(name, args) and not await self.host.approve(name, describe(name, args, full=True), args):
             return DENIED, []
         if name == "Skill":
             skill = self._skills.get(str(args.get("skill") or args.get("name") or "").strip().lower())

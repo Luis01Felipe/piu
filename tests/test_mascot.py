@@ -28,7 +28,7 @@ with open(os.environ["PIU_CONFIG"], "w", encoding="utf-8") as _fh:
 
 import mediapipe as mp  # noqa: E402
 import shiboken6  # noqa: E402
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, Signal  # noqa: E402
 from PySide6.QtGui import QColor, QEnterEvent, QImage, QKeyEvent, QPainter, QTextCursor  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
@@ -40,6 +40,7 @@ from piu.companion import ReplyText, ClickFrame, Companion  # noqa: E402
 from piu.config import Settings  # noqa: E402
 from piu.gesture_logic import analyze_hand  # noqa: E402
 from piu.providers import Catalog, ModelInfo, ProviderStatus, SkillInfo  # noqa: E402
+from piu.richtext import TextBox  # noqa: E402
 import hidden_desktop  # noqa: E402
 from smoke_mcp import check, results  # noqa: E402
 from test_engine import FakeCamera, Script  # noqa: E402
@@ -381,21 +382,24 @@ def main() -> None:
     menu = window._settings_menu()
     labels = menu.labels()
     check("menu de ajustes reúne gestos, voz, pausa e tamanho",
-          any("Gestos" in t for t in labels) and any("voz alta" in t for t in labels)
+          any("Gestos" in t for t in labels) and any("Voz" in t for t in labels)
           and any("Pausar" in t for t in labels) and len(menu.segment_buttons) == 5, str(labels))
+    menu = window._settings_menu("voice")
     voice = window.voice_on
     menu.trigger("Ler as respostas em voz alta")
     check("chave do menu liga e desliga a voz sem fechar o menu",
           window.voice_on is (not voice) and next(r for r in menu.rows if "voz alta" in r.text).switch.on is (not voice))
     menu.trigger("Ler as respostas em voz alta")
+    menu = window._settings_menu("start")
     menu.trigger("Abrir com o Windows")
     link = shortcuts.link_path("startup")
     check("a chave Abrir com o Windows cria o atalho de inicialização",
           link.is_file() and str(link).startswith(TMP) and shortcuts.exists("startup"), str(link))
     check("o menu de ajustes mostra a chave ligada",
-          next(r for r in window._settings_menu().rows if r.text == "Abrir com o Windows").checked is True)
+          next(r for r in window._settings_menu("start").rows if r.text == "Abrir com o Windows").checked is True)
     menu.trigger("Abrir com o Windows")
     check("desligar a chave apaga o atalho de inicialização", not link.exists())
+    menu = window._settings_menu()
     menu.open_at(window.btn_menu, align_right=True)
     pump(0.15)
     shot("0b-ajustes", menu)
@@ -455,13 +459,16 @@ def main() -> None:
           f"{rows['Inteligência'].value} | {rows['IA'].value}")
     check("as versões antigas ficam em Mais modelos", window._model_menu("more").labels() == ["Opus 4.6"],
           str(window._model_menu("more").labels()))
+    def drawn(frame: QWidget) -> QRect:  # onde o cartão aparece, sem a folga em que a sombra é pintada
+        return QRect(frame.mapToGlobal(QPoint(0, 0)), frame.size())
+
     menu.open_at(window.btn_model, above=True, align_right=True)
     pump(0.15)
     shot("0e-modelo", menu)
     edge = window.btn_model.mapToGlobal(QPoint(window.btn_model.width(), 0))
     check("o menu abre acima do botão do modelo, alinhado à direita dele",
-          abs(menu.frameGeometry().right() - edge.x()) <= 2 and menu.frameGeometry().bottom() < edge.y(),
-          f"{menu.frameGeometry()} x {edge}")
+          abs(drawn(menu.frame).right() - edge.x()) <= 2 and drawn(menu.frame).bottom() < edge.y(),
+          f"{drawn(menu.frame)} x {edge}")
     menu.trigger("Inteligência")
     pump(0.15)
     popup = QApplication.activePopupWidget()
@@ -493,7 +500,7 @@ def main() -> None:
           chat.model == "claude-fable-5-2" and window.btn_model.text() == "Fable 5.2", window.btn_model.text())
     window._model_menu("effort").trigger("Alta")
     check("escolher a inteligência muda o chat e o botão",
-          chat.effort == "high" and window.btn_model.text() == "Fable 5.2 · Alta", window.btn_model.text())
+          chat.effort == "high" and window.btn_model.text() == "Fable 5.2 Alta", window.btn_model.text())
     check("o nível em uso fica marcado na lista e aparece no menu",
           [row.text for row in window._model_menu("effort").rows if row.selected] == ["Alta"]
           and next(row for row in window._model_menu().rows if row.text == "Inteligência").value == "Alta")
@@ -511,7 +518,7 @@ def main() -> None:
     window._model_menu("provider").trigger("Ollama")
     pump(0.05)
     check("trocar de IA muda o chat e o botão, e o convite continua com o Piu",
-          chat.provider == "ollama" and window.btn_model.text().startswith("Ollama · qwen3")
+          chat.provider == "ollama" and window.btn_model.text().startswith("Ollama qwen3")
           and window.input.placeholderText() == "Fale com o Piu…",
           f"{window.btn_model.text()} | {window.input.placeholderText()}")
     labels = window._model_menu().labels()
@@ -520,7 +527,7 @@ def main() -> None:
           and "difícil de desfazer" in window._model_menu("permission").rows[1].search
           and window._model_menu("effort").labels() == ["Desligada", "Ligada"], str(labels))
     check("os MCPs da conta só aparecem com o Claude",
-          "MCPs da conta do Claude" not in window._settings_menu().labels())
+          "MCPs da conta do Claude" not in window._settings_menu("ai").labels())
     menu = window._skills_menu()
     check("poucas skills aparecem sem campo de busca", menu.labels() == ["/compact"] and menu.field is None)
     window._model_menu("provider").trigger("Claude")
@@ -555,9 +562,13 @@ def main() -> None:
           window.slash.isVisible() and len(window.slash.names) == 13 and window.slash.names[0] == "compact",
           str(window.slash.names))
     top = window.composer.mapTo(window.panel, QPoint(0, 0))
+
+    def slash_box() -> QRect:  # sem a margem em que a sombra aparece
+        return QRect(window.slash.frame.mapTo(window.panel, QPoint(0, 0)), window.slash.frame.size())
+
     check("a lista fica logo acima do campo, da largura dele",
-          window.slash.geometry().bottom() < top.y() and window.slash.width() == window.composer.width()
-          and window.slash.geometry().top() > window.header.geometry().bottom(), str(window.slash.geometry()))
+          slash_box().bottom() < top.y() and slash_box().width() == window.composer.width()
+          and slash_box().top() > window.header.geometry().bottom(), str(slash_box()))
     window.input.setPlainText("/skill-1")
     pump(0.1)
     check("o que vem depois da barra filtra a lista",
@@ -587,7 +598,7 @@ def main() -> None:
     window.input.setPlainText("texto com / no meio")
     check("uma barra no meio do texto não abre a lista", not window.slash.isVisible())
     window.input.clear()
-    menu = window._settings_menu()
+    menu = window._settings_menu("ai")
     check("os ajustes do chat têm skills e MCPs da conta",
           "Usar skills" in menu.labels() and "MCPs da conta do Claude" in menu.labels())
     menu.trigger("Usar skills")
@@ -609,10 +620,10 @@ def main() -> None:
     shot("0d-dica", window.tips.window)
     window.tips.show_for(window.mascot)  # uma dica larga antes de uma curta
     pump(0.05)
-    wide = window.tips.window.width()
+    wide = window.tips.window.frame.width()
     window.tips.show_for(window.btn_mic)
     pump(0.05)
-    tip = window.tips.window.frameGeometry()
+    tip = drawn(window.tips.window.frame)
     middle = window.btn_mic.mapToGlobal(QPoint(window.btn_mic.width() // 2, 0))
     check("a dica fica centrada em cima do botão, mesmo depois de uma dica mais larga",
           tip.width() < wide and abs(tip.center().x() - middle.x()) <= 2 and tip.bottom() < middle.y(),
@@ -721,8 +732,9 @@ def main() -> None:
         stream.set_text(stream.raw)
     check("reescrever a resposta sem linha nova não muda a altura (o texto subia e descia ao ser escrito)",
           stream.height() == tall, f"{tall} -> {stream.height()}")
-    check("o cursor vira a barra de texto sobre a resposta, que é selecionável",
-          stream.cursor().shape() == Qt.CursorShape.IBeamCursor)
+    check("o cursor vira a barra de texto só em cima do texto, que é selecionável",
+          stream.sheets()[0].viewport().cursor().shape() == Qt.CursorShape.IBeamCursor
+          and stream.cursor().shape() == Qt.CursorShape.ArrowCursor)
     for piece in range(40):
         chat.assistant_delta.emit(f"Linha {piece} de uma resposta comprida que ocupa bastante espaço no painel. ")
         if piece % 8 == 0:
@@ -763,28 +775,17 @@ def main() -> None:
     check("o bloco de código mostra a linguagem e começa na primeira linha",
           code.label.text() == "PowerShell" and code.sheet.verticalScrollBar().value() == 0
           and code.sheet.horizontalScrollBar().value() == 0, code.label.text())
-    users_clipboard = QGuiApplication.clipboard().text()  # a área de transferência é a do usuário: volta no fim
-
-    def copied(button, expected: str) -> str:
-        """Clica e lê o que foi copiado. Tenta três vezes: o usuário pode estar copiando algo agora."""
-        for _ in range(3):
-            button.click()
-            pump(0.05)
-            if QGuiApplication.clipboard().text() == expected:
-                break
-        return QGuiApplication.clipboard().text()
-
-    copied(code.copy, "uv sync")
+    clip = hidden_desktop.Clipboard().use_in(companion_module, richtext)  # a do Windows é a do usuário
+    code.copy.click()
     check("Copiar do bloco copia só o código e avisa que copiou",
-          QGuiApplication.clipboard().text() == "uv sync" and code.copy.text() == "Copiado",
-          QGuiApplication.clipboard().text())
+          clip.text() == "uv sync" and code.copy.text() == "Copiado", clip.text())
     table = answer.pieces()[2].document().toPlainText()
     check("a tabela e as tarefas aparecem sem marcação crua", "Nome" in table and "☑" in table and "☐" in table
           and "|" not in table and "[x]" not in table, table)
     check("terminada a resposta, ela ganha o botão de copiar tudo", answer._copy is not None
           and not answer._copy.isHidden())
-    check("Copiar a resposta inteira copia o texto original", copied(answer._copy, answer.raw) == answer.raw)
-    QGuiApplication.clipboard().setText(users_clipboard)
+    answer._copy.click()
+    check("Copiar a resposta inteira copia o texto original", clip.text() == answer.raw)
     check("links abrem só http, https e e-mail", richtext.Sheet("prose").loadResource(0, QUrl("file:///c:/x")) is None)
 
     # ------------------------------------------------------------------ nome
@@ -956,7 +957,8 @@ def main() -> None:
     window.settings.mascot_position = spot
     window._anchor = None
     window.place_initial()
-    check("ao abrir, o mascote volta para onde estava", window._anchor == QPoint(*spot), str(window._anchor))
+    check("ao abrir, o mascote volta para onde estava", (window._home or window._anchor) == QPoint(*spot),
+          f"{window._home} {window._anchor}")
     window.settings.mascot_position = [-99999, -99999]  # um monitor que não existe mais
     window.place_initial()
     check("se aquele monitor sumiu, ele vai para o canto do monitor principal",
@@ -987,7 +989,6 @@ def main() -> None:
           last["role"] == "problem" and last["actions"] == ["mic"] and "microfone" in last["title"], str(last))
 
     # ---------------------------------------------------------- marcar a tela
-    from PySide6.QtCore import QRect
     from PySide6.QtGui import QGuiApplication
 
     from piu.annotate import AnnotationOverlay
@@ -1134,7 +1135,7 @@ def main() -> None:
           and max(chip.geometry().right() for chip in chips) <= window.attach_row.width(),
           str([(chip.text(), chip.width(), chip.sizeHint().width(), chip.y()) for chip in chips]))
     check("nome comprido de anexo é encurtado sem perder a extensão",
-          companion_module.short_name("medição-de-outubro-da-torre-norte-revisão-3.pdf") == "medição-de-outubro-da….pdf"
+          companion_module.short_name("medição-de-outubro-da-torre-norte-revisão-3.pdf") == "medição-de-outubro-da…pdf"
           and companion_module.short_name("notas.txt") == "notas.txt")
     shot("2c-anexos-arquivo")
     for _ in added:
@@ -1388,22 +1389,22 @@ def main() -> None:
     # ------------------------------------------------------------ aprovações
     chat.permission_requested.emit(7, "type_text", describe("mcp__piu__type_text", {"text": "olá"}))
     pump(0.2)
-    check("pedido de aprovação aparece", window.approval.isVisible() and "Digitar" in window.approval_text.text())
+    check("pedido de aprovação aparece", window.approval.isVisible() and "Digitar" in window.approval_said())
     check("mascote pergunta", window.mascot.mood == "asking", window.mascot.mood)
     shot("3-aprovacao")
-    check("perguntando antes, o pedido não fala em modo automático", "Modo automático" not in window.approval_text.text())
+    check("perguntando antes, o pedido não fala em modo automático", "Modo automático" not in window.approval_said())
     window._decide(False)
     pump(0.2)
     check("Negar responde ao chat", chat.resolved == [(7, False, False)], str(chat.resolved))
     small = window.approval_area.height()
     many = [{"do": "focus", "window": "Conversas"}, {"do": "click", "on": "Bia"},
             {"do": "type", "into": "Mensagem", "text": "Chego às 15h. Levo os documentos que faltavam.", "enter": True}]
-    chat.permission_requested.emit(8, "run_steps", describe("mcp__piu__run_steps", {"steps": many * 4}))
+    chat.permission_requested.emit(8, "run_steps", describe("mcp__piu__run_steps", {"steps": many * 8}))
     pump(0.2)
     bar = window.approval_area.verticalScrollBar()
     check("uma sequência longa aparece inteira no pedido, com um passo por linha e rolagem",
-          window.approval_text.text().count("Chego às 15h") == 4 and "<br>12. " in window.approval_text.text()
-          and bar.maximum() > 0 and small < window.approval_area.height() <= window.S(230),
+          window.approval_said().count("Chego às 15h") == 8 and "\n24. " in window.approval_said()
+          and bar.maximum() > 0 and small < window.approval_area.height() < window.panel_h - window.S(200),
           f"{small} {window.approval_area.height()} {bar.maximum()}")
     shot("3b-aprovacao-sequencia")
     window._decide(False)
@@ -1414,23 +1415,34 @@ def main() -> None:
     chat.permission_requested.emit(70, "process_kill", "Encerrar o processo 4")
     pump(0.2)
     check("no modo automático, o pedido que ainda chega explica por que precisa de confirmação",
-          window.approval.isVisible() and "Modo automático" in window.approval_text.text()
-          and "difícil de desfazer" in window.approval_text.text(), window.approval_text.text())
+          window.approval.isVisible() and "Modo automático" in window.approval_said()
+          and "difícil de desfazer" in window.approval_said(), window.approval_said())
     window._decide(False)
     pump(0.2)
     chat.auto = False
     chat.resolved.clear()
 
     # ------------------------------------------------------------ perguntas da IA
-    def option_buttons() -> list:
+    def option_rows() -> list:
         box = window.question_options
         return [box.itemAt(i).widget() for i in range(box.count())]
 
     def option_texts() -> list[str]:
-        return [button.text() for button in option_buttons()]
+        return [row.text for row in option_rows()]
+
+    def question_buttons() -> dict:
+        box = window.question_buttons
+        found = [box.itemAt(i).widget() for i in range(box.count())]
+        return {button.text(): button for button in found if button is not None}
+
+    def picked() -> list[str]:
+        return [row.text for row in option_rows() if row.picked]
 
     def press(text: str) -> None:
-        next(button for button in option_buttons() if button.text() == text).click()
+        if text in question_buttons():
+            question_buttons()[text].click()
+        else:
+            next(row for row in option_rows() if row.text == text).clicked.emit()
         pump(0.2)
 
     formato = {"question": "Qual formato do relatório?", "header": "Formato", "multiSelect": False,
@@ -1439,11 +1451,14 @@ def main() -> None:
     chat.busy = True
     chat.question_requested.emit(21, [formato])
     pump(0.2)
-    check("a pergunta da IA aparece no painel, com uma opção por botão",
-          window.question.isVisible() and "Qual formato do relatório?" in window.question_text.text()
-          and option_texts() == ["1.  PDF", "2.  Planilha", "Não responder"], str(option_texts()))
+    check("a pergunta da IA aparece no painel, com uma opção por linha",
+          window.question.isVisible() and "Qual formato do relatório?" in window.question_said()
+          and option_texts() == ["PDF", "Planilha"] and list(question_buttons()) == ["Não responder"], str(option_texts()))
+    check("cada opção mostra a explicação dela, sem precisar da dica",
+          [label.text() for label in option_rows()[0].findChildren(QLabel)][-2:] == ["PDF", "Para imprimir"],
+          str([label.text() for label in option_rows()[0].findChildren(QLabel)]))
     shot("3b-pergunta")
-    press("2.  Planilha")
+    press("Planilha")
     check("o clique numa opção responde à IA",
           chat.answered == [(21, {"Qual formato do relatório?": "Planilha"})], str(chat.answered))
     check("respondida, a pergunta some e a escolha fica na conversa",
@@ -1466,23 +1481,24 @@ def main() -> None:
     chat.question_requested.emit(23, [etapas, formato])
     pump(0.2)
     check("pergunta de múltipla escolha tem caixas de marcar e o botão Confirmar; várias perguntas são numeradas",
-          option_texts() == ["☐  Fundação", "☐  Estrutura", "☐  Acabamento", "Confirmar", "Não responder"]
-          and "(1 de 2)" in window.question_text.text(), f"{option_texts()} {window.question_text.text()}")
+          option_texts() == ["Fundação", "Estrutura", "Acabamento"] and picked() == []
+          and list(question_buttons()) == ["Confirmar", "Não responder"]
+          and "(1 de 2)" in window.question_said(), f"{option_texts()} {window.question_said()}")
     press("Confirmar")
     check("confirmar sem marcar nada pede ao menos uma opção",
           window._question() is etapas and "Marque ao menos uma" in window.mic_hint.full(), window.mic_hint.full())
-    press("☐  Fundação")
-    press("☐  Acabamento")
-    press("☐  Estrutura")
-    press("☑  Estrutura")
+    press("Fundação")
+    press("Acabamento")
+    press("Estrutura")
+    press("Estrutura")
     check("clicar marca e desmarca as opções",
-          option_texts()[:3] == ["☑  Fundação", "☐  Estrutura", "☑  Acabamento"], str(option_texts()))
+          picked() == ["Fundação", "Acabamento"], str(picked()))
     shot("3c-pergunta-multipla")
     press("Confirmar")
     check("depois da primeira resposta vem a segunda pergunta, e a IA ainda espera",
-          "(2 de 2)" in window.question_text.text() and option_texts()[0] == "1.  PDF" and chat.answered[-1][0] == 22,
-          window.question_text.text())
-    press("1.  PDF")
+          "(2 de 2)" in window.question_said() and option_texts()[0] == "PDF" and chat.answered[-1][0] == 22,
+          window.question_said())
+    press("PDF")
     check("as respostas de todas as perguntas vão juntas para a IA",
           chat.answered[-1] == (23, {"Quais etapas entram?": "Fundação, Acabamento", "Qual formato do relatório?": "PDF"}),
           str(chat.answered[-1]))
@@ -1645,12 +1661,16 @@ def main() -> None:
     check("sem pergunta no fim, 1 dedo não manda nada", reply_with(hand(POINTING)) == [], str(chat.sent[-2:]))
 
     # ------------------------------ gestos do copiloto: moldura e passar a mão
-    menu = window._settings_menu()
-    labels = [label.text() for label in menu.findChildren(QLabel)]
-    menu.close()
+    labels = []
+    for name in ("", "gestures", "voice", "ai", "start"):
+        menu = window._settings_menu(name)
+        labels += [label.text() for label in menu.findChildren(QLabel)]
+        menu.close()
     check("ajustes não oferecem mais mover o mouse com a mão",
           [text for text in labels if "mouse" in text.lower()] == ["Trabalhar sem o meu mouse"], str(labels))
-    info = window._info_html()
+    window._show_page(companion_module.PAGE_INFO)
+    info = window.info.toPlainText()
+    window._show_page(companion_module.PAGE_CHAT)
     check("comandos explicam os gestos do copiloto",
           "Moldura com as duas mãos" in info and "Passar a mão aberta" in info and "Gestos do mouse" not in info
           and "Clique esquerdo" not in info)
@@ -2043,9 +2063,9 @@ def main() -> None:
     choose("thumbs_down")
     check("voltando, a linha Câmera mostra a câmera nova",
           window._gmenu.rows[2].value.text().startswith("Câmera do"), window._gmenu.rows[2].value.text())
-    panel_menu = window._settings_menu()
+    panel_menu = window._settings_menu("gestures")
     check("Ajustes do painel tem a linha Câmera com a câmera em uso",
-          any(row.text == "Câmera" and row.value.startswith("Câmera do") for row in panel_menu.rows))
+          any(row.text == "Câmera" and row.value.startswith("Câmera do") for row in panel_menu.rows), str(panel_menu.labels()))
     panel_menu.close()
     camera_menu = window._show_camera_menu()
     pump(0.1)
@@ -2624,7 +2644,7 @@ def main() -> None:
     name = window.mascot_name()
     check("o ajuste do “Oi” usa o nome do mascote", window._wake_label() == f"Ouvir “Oi {name}”", window._wake_label())
     check("a escuta do “Oi” vem desligada", load_settings().wake_word is False
-          and next(r for r in window._settings_menu().rows if r.text == window._wake_label()).switch.on is False)
+          and next(r for r in window._settings_menu("voice").rows if r.text == window._wake_label()).switch.on is False)
     window._set_wake(True)
     pump(0.1)
     check("ligar o “Oi” guarda o ajuste, começa a ouvir e explica que o áudio fica no computador",
@@ -2669,7 +2689,7 @@ def main() -> None:
     check("o mascote explica como falar e como parar",
           "depois do bipe" in window.mic_hint.full() and "tchau" in window.mic_hint.full(), window.mic_hint.full())
     window._clear_hint(window.mic_hint.full())
-    menu = window._settings_menu()
+    menu = window._settings_menu("voice")
     row = next(r for r in menu.rows if r.text == "Modo conversa")
     check("os Ajustes mostram o modo conversa ligado", row.switch.on is True and "Modo conversa" in menu.labels())
     menu.close()
@@ -2978,18 +2998,18 @@ def main() -> None:
           str(list(page.rows)))
     meta = {name: row[1].text() for name, row in page.rows.items()}
     check("cada servidor diz de onde veio e se está ligado",
-          meta["planilhas"] == "Mascote  ·  Ligado" and meta["busca"] == "LM Studio  ·  Desligado", str(meta))
+          meta["planilhas"] == "Mascote. Ligado" and meta["busca"] == "LM Studio. Desligado", str(meta))
     shown_text = " ".join(label.text() for label in page.findChildren(QLabel))
     check("o endereço aparece com a chave mascarada", "chave-da-busca-1" not in shown_text
           and "https://mcp.busca.exemplo/mcp?key=•••" in shown_text)
-    check("Ajustes leva à aba MCPs com o Ollama", "MCPs dos modelos locais" in window._settings_menu().labels())
+    check("Ajustes leva à aba MCPs com o Ollama", "MCPs dos modelos locais" in window._settings_menu("ai").labels())
     reloads = chat.reloaded
     busca_row = next(w for w in page.findChildren(ClickFrame) if w.property("server") == "busca")
     busca_row.clicked.emit()
     pump(0.05)
     check("clicar no servidor liga, grava no config.json e reabre o modelo local",
           load_settings().mcp_enabled.get("busca") == "on" and chat.reloaded == reloads + 1
-          and page.rows["busca"][1].text() == "LM Studio  ·  Ligado", page.rows["busca"][1].text())
+          and page.rows["busca"][1].text() == "LM Studio. Ligado", page.rows["busca"][1].text())
 
     page.field.setPlainText('{"novo": {"command": "npx" "args": []}}')
     check("JSON com erro não grava nada e explica em português",
@@ -2998,9 +3018,10 @@ def main() -> None:
     page.field.setPlainText("""claude mcp add-json arquivos '{"type":"stdio","command":"npx","args":["-y","@mcp/arquivos","--api-key","sk-abcdef123456"],"env":{"ARQ_TOKEN":"token-que-nao-aparece"}}'""")
     check("JSON certo abre a conferência sem ativar ainda", page.check() is True and page.review.isVisible()
           and "arquivos" not in json.load(open(own_mcp, encoding="utf-8"))["mcpServers"])
-    review = " ".join(label.text() for label in page.review.findChildren(QLabel))
+    review = " ".join([label.text() for label in page.review.findChildren(QLabel)]
+                      + [box.text() for box in page.review.findChildren(TextBox)])
     check("a conferência mostra o comando, mascara os segredos e avisa que o servidor roda programas",
-          "Roda: npx -y @mcp/arquivos --api-key •••" in review and "ARQ_TOKEN=•••" in review
+          "npx -y @mcp/arquivos --api-key •••" in review and "ARQ_TOKEN=•••" in review
           and "token-que-nao-aparece" not in review and "sk-abcdef123456" not in review
           and "roda no seu computador" in review, review)
     pump(0.1)
@@ -3016,7 +3037,7 @@ def main() -> None:
     mcpservers.set_status("busca", "error", "não respondeu em 40 s")
     page.update_status()
     check("a lista mostra conectado, com as ferramentas, e o erro com o motivo",
-          page.rows["planilhas"][1].text().endswith("Conectado · 3 ferramentas")
+          page.rows["planilhas"][1].text().endswith("Conectado, 3 ferramentas")
           and page.rows["busca"][1].text().endswith("Erro: não respondeu em 40 s")
           and page.rows["planilhas"][0].color == ui.LIGHT and page.rows["busca"][0].color == ui.DANGER)
     pump(0.1)
@@ -3050,7 +3071,7 @@ def main() -> None:
     choose("three")
     check("dois dedos abrem a lista dos servidores, com o estado de cada um",
           labels() == ["planilhas", "busca", "Abrir a aba MCPs"]
-          and window._gmenu.rows[1].value.text() == "Conectado · 3", f"{labels()}")
+          and window._gmenu.rows[1].value.text() == "Conectado, 3", f"{labels()}")
     choose("pointing")
     check("um dedo desliga o servidor e o menu continua aberto",
           load_settings().mcp_enabled.get("planilhas") == "off" and window._gmenu is not None
@@ -3224,11 +3245,11 @@ def main() -> None:
     pump(0.1)
     ask = window._asking
     check("“Fechar tela” pergunta antes, e diz o que se perde",
-          ask.isVisible() and not (folder / "a.fechar").exists() and ask.labels() == ["Fechar a tela", "Manter aberta"]
+          ask.isVisible() and not (folder / "a.fechar").exists() and ask.labels() == ["Manter aberta", "Fechar a tela"]
           and any("no meio de uma tarefa" in label.text() for label in ask.findChildren(QLabel)), str(ask.labels()))
     spot = viewer.tiles["a"].button.mapToGlobal(viewer.tiles["a"].button.rect().center())
     check("a pergunta não nasce debaixo do mouse: o clique repetido não acerta “Fechar”",
-          not ask.rows[0].rect().contains(ask.rows[0].mapFromGlobal(spot)))
+          not ask.choices[-1].rect().contains(ask.choices[-1].mapFromGlobal(spot)))
     shot("assistir-pergunta", ask)
     answer("Manter aberta")
     check("“Manter aberta” não fecha nada", not list(folder.glob("*.fechar")))
@@ -3245,7 +3266,7 @@ def main() -> None:
     (folder / "a.fechar").unlink()
     viewer.btn_close_all.click()
     pump(0.1)
-    check("“Fechar todas” também pergunta", window._asking.labels()[0] == "Fechar todas" and not list(folder.glob("*.fechar")))
+    check("“Fechar todas” também pergunta", window._asking.labels()[-1] == "Fechar todas" and not list(folder.glob("*.fechar")))
     answer("Manter abertas")
     viewer.close()
     pump(0.1)
@@ -3396,7 +3417,7 @@ def main() -> None:
     window._set_accounts("accounts_login", False)
     window._set_accounts("accounts_codes", False)
 
-    menu = window._settings_menu()
+    menu = window._settings_menu("ai")
     check("trabalhar sem o mouse do usuário já vem ligado",
           next(r for r in menu.rows if r.text == "Trabalhar sem o meu mouse").switch.on is True)
     menu.trigger("Trabalhar sem o meu mouse")

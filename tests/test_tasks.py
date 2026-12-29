@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "src"))
 os.environ["PIU_CONFIG"] = os.path.join(tempfile.mkdtemp(prefix="piu-tarefas-"), "config.json")  # nunca o config.json real
 
 import hidden_desktop  # noqa: E402
-from piu import ipc, tasks  # noqa: E402
+from piu import ipc, places, tasks, uia  # noqa: E402
 from piu.config import Settings  # noqa: E402
 from piu.tasks import Store, Task, TaskError, Watcher, next_time  # noqa: E402
 
@@ -71,7 +71,7 @@ def schedule() -> None:
     check("quando roda, dito como se fala",
           tasks.spoken_when(Task("t", "p", when="weekly", day=5, at="09:00")) == "Todo sábado, às 09:00"
           and tasks.spoken_when(Task("t", "p", when="weekly", day=0, at="09:00")) == "Toda segunda, às 09:00"
-          and tasks.spoken_when(Task("t", "p", when="message", app="WhatsApp", word="Ana")) == "Quando chegar mensagem em WhatsApp com “Ana”")
+          and tasks.spoken_when(Task("t", "p", when="message", app="WhatsApp", word="Ana")) == "Quando chegar mensagem de “Ana” em WhatsApp")
     check("a próxima vez, dita como se fala",
           [tasks.moment(datetime(2026, 12, d, 9, 0).timestamp(), WED) for d in (23, 24, 25, 22)]
           == ["hoje, 09:00", "amanhã, 09:00", "sexta, 09:00", "ontem, 09:00"]
@@ -224,6 +224,179 @@ def triggers() -> None:
     titles[0] = "(9) WhatsApp - Navegador"
     deaf.poll([msg])
     check("sem acesso aos avisos, segue pelo título e diz o motivo", "9" in deaf.take(msg, WED) and deaf.problem == "sem permissão")
+
+
+EYES = places.Eyes
+
+
+class Screen:
+    """Janelas de mentira: cada uma com as abas, o endereço à mostra e o que a página diz."""
+
+    def __init__(self) -> None:
+        self.windows: list[dict] = []
+        self.inside: dict[int, list] = {}
+        self.texts: dict[str, str] = {}
+        self.reads = 0
+
+    def browser(self, hwnd: int, tabs: list[str], front: int, address: str, *rows, frames=(), minimized=False) -> None:
+        self.windows = [w for w in self.windows if w["hwnd"] != hwnd]
+        self.windows.append({"hwnd": hwnd, "title": f"{tabs[front]} - Google Chrome", "pid": 1, "process": "chrome.exe",
+                             "minimized": minimized})
+        page = (0, 80, 1000, 700)
+        found = [self.item("tab", title, (i * 100, 0, 100, 30), state="selecionado" if i == front else "", automation_id=f"{hwnd}-{i}")
+                 for i, title in enumerate(tabs)]
+        found.append(self.item("document", tabs[front], page, value=address))
+        found += [self.item("document", "", rect, value=url) for url, rect in frames]
+        found.append(self.item("tab", "guia dentro da página", (10, 200, 80, 20)))
+        self.inside[hwnd] = found + [self.item(kind, name, (10, 300, 200, 30)) for kind, name in rows]
+
+    def program(self, hwnd: int, title: str, process: str, *rows, minimized=False) -> None:
+        self.windows = [w for w in self.windows if w["hwnd"] != hwnd]
+        self.windows.append({"hwnd": hwnd, "title": title, "pid": 1, "process": process, "minimized": minimized})
+        self.inside[hwnd] = [self.item(kind, name, (0, 0, 10, 10)) for kind, name in rows]
+
+    @staticmethod
+    def item(kind: str, name: str, rect, **more) -> uia.Element:
+        return uia.Element(kind, kind, name, more.pop("value", ""), rect, **more)
+
+    def eyes(self) -> places.Eyes:
+        def elements(hwnd, **_more):
+            self.reads += 1
+            return self.inside[hwnd]
+
+        return EYES(lambda: list(self.windows), elements, lambda e, limit=0: self.texts.get(e.value))
+
+
+def where() -> None:
+    """A identidade do que se acompanha: o endereço do site ou o programa, e nunca o título."""
+    site = places.site_of
+    check("o endereço vira o site, sem o que muda a cada visita",
+          site("https://www.exemplo.com/pedidos/10?aba=2#fim") == "exemplo.com/pedidos/10" and site("exemplo.com") == "exemplo.com"
+          and site("http://localhost:3000/") == "localhost:3000" and site("file:///C:/notas/p%C3%A1gina.html") == "arquivo:página.html")
+    check("o que não é endereço de página não vira site", not any(map(site, ("", "Bia Souza", "chrome://settings", "relatorio", "a b.com"))))
+    check("o Google Chat é o mesmo nos dois endereços", {site("https://chat.google.com/"), site("https://mail.google.com/chat/u/0/#chat/dm/x"),
+          site("https://mail.google.com/mail/u/0/#chat/dm/x")} == {"chat.google.com"})
+    check("uma página dentro do site é do site, e um nome parecido não",
+          places.within("exemplo.com/a/b", "exemplo.com") and not places.within("exemplo.com.br", "exemplo.com")
+          and not places.within("exemplo.com/ab", "exemplo.com/a"))
+    check("o título de um site conhecido diz qual é", places.site_by_title("(3) WhatsApp") == "web.whatsapp.com"
+          and places.site_by_title("Bia Souza - Chat") == "chat.google.com" and places.site_by_title("Bia Souza") == "")
+    check("a contagem e o que o navegador acrescenta saem do título",
+          places.clean_title("(12) Bia - Chat - Uso de memória: 150 MB") == "Bia - Chat" and places.count_in("(12) Bia") == 12
+          and places.count_in("Bia") is None and places.clean_title("Notas - 2026") == "Notas - 2026")
+
+    screen = Screen()
+    eyes = screen.eyes()
+    screen.browser(1, ["Bia Souza - Mensageiro", "Loja", "Nova guia"], 0, "https://mensagens.exemplo.com/c/1?x=2")
+    screen.program(2, "Notas.txt - Bloco de notas", "notepad.exe")
+    found = {p.name: p for p in eyes.now()}
+    check("a lista traz as abas e os programas, sem as guias de dentro da página",
+          set(found) == {"mensagens.exemplo.com", "Loja", "Notepad"} and found["Notepad"].exe == "notepad.exe", str(found))
+    check("a aba à frente já vem com o endereço, e a de trás só com o título",
+          found["mensagens.exemplo.com"].site == "mensagens.exemplo.com" and found["Loja"].tab == "Loja" and not found["Loja"].site)
+    screen.browser(1, ["Bia Souza - Mensageiro", "Loja", "Nova guia"], 1, "https://loja.exemplo.com/pedidos")
+    eyes.now()
+    screen.browser(1, ["Davi Lima - Mensageiro", "Loja", "Nova guia"], 1, "https://loja.exemplo.com/pedidos")
+    found = {p.site: p for p in eyes.now()}
+    check("quem já passou pela frente continua conhecido, mesmo com outro título", found["mensagens.exemplo.com"].title == "Davi Lima - Mensageiro"
+          and not found["mensagens.exemplo.com"].shown, str(found))
+    check("para acompanhar uma página, o caminho dela conta", "loja.exemplo.com/pedidos" in {p.site for p in eyes.now(pages=True)})
+    check("achar pelo nome do site, do programa, pelo título ou pelo endereço",
+          eyes.named("notepad").exe == "notepad.exe" and eyes.named("davi").site == "mensagens.exemplo.com"
+          and eyes.named("https://outro.exemplo.com/x").site == "outro.exemplo.com" and eyes.named("inexistente") is None)
+    screen.browser(3, ["Entrada"], 0, "https://mail.exemplo.com/", frames=[("https://conversas.exemplo.com/", (100, 100, 800, 650))])
+    check("uma página que é só a moldura de outra vale pela de dentro", "conversas.exemplo.com" in {p.site for p in eyes.now()})
+
+
+def conversation() -> None:
+    """Perceber a mensagem na própria página, sem aviso do Windows e com o título de outra conversa."""
+    screen, notes = Screen(), []
+    watcher = Watcher(lambda: list(notes), lambda: [], lambda _app: None, screen.eyes())
+    bia = Task("b", "p", when="message", app="Mensageiro", site="mensagens.exemplo.com", word="Bia Souza")
+    anyone = Task("t", "p", when="message", app="Mensageiro", site="mensagens.exemplo.com")
+    tabs = ["Bia Souza - Mensageiro", "Loja"]
+
+    def show(*rows, title="Bia Souza - Mensageiro", front=0) -> None:
+        screen.browser(1, [title, "Loja"], front, "https://mensagens.exemplo.com/c/1" if front == 0 else "https://loja.exemplo.com", *rows)
+
+    def took(task: Task) -> str:
+        watcher.poll([bia, anyone])
+        return watcher.take(task, WED)
+
+    side = [("listitem", "Bia Souza 10:02 até logo"), ("listitem", "Davi Lima 09:00 2 mensagens não lidas veja isto")]
+    talk = [("group", "Bia Souza oi, tudo bem? , 9 min ,"), ("group", "Você tudo, e aí? , 8 min ,")]
+    show(*side, *talk)
+    check("o que já estava na página não dispara", not took(bia) and not watcher.take(anyone, WED) and watcher.states[bia.id] == "page")
+    show(("listitem", "Bia Souza 10:02 até logo"), side[1], ("group", "Bia Souza oi, tudo bem? , 10 min ,"), ("group", "Você tudo, e aí? , 9 min ,"))
+    check("o relógio da conversa andar não é mensagem", not took(bia))
+    show(*side, *talk, ("group", "Você depois te conto , agora ,"))
+    check("o que o próprio usuário escreve não é mensagem", not took(bia) and not watcher.take(anyone, WED))
+    show(*side, *talk, ("group", "Você depois te conto , 1 min ,"), ("group", "Bia Souza mandei o arquivo , agora ,"))
+    said = took(bia)
+    check("a fala nova de quem se espera dispara, com a conversa aberta na tela", "mandei o arquivo" in said and "tudo bem" not in said, said)
+    show(("listitem", "Davi Lima 10:20 3 mensagens não lidas chegou?"), side[0], title="Davi Lima - Mensageiro")
+    check("mensagem de outra pessoa não dispara a tarefa de um nome, e dispara a de qualquer um",
+          not took(bia) and "chegou?" in watcher.take(anyone, WED))
+    show(("listitem", "Bia Souza 10:30 não lida conseguiu ver?"), ("listitem", "Davi Lima 10:20 chegou?"), title="Davi Lima - Mensageiro")
+    check("com outra conversa aberta e outro título, a não lida de quem se espera dispara", "conseguiu ver?" in took(bia))
+    show(("listitem", "Bia Souza 10:30 conseguiu ver?"), ("listitem", "Davi Lima 10:20 chegou?"),
+         ("group", "Bia Souza oi, tudo bem? , ontem ,"), ("group", "Bia Souza conseguiu ver? , 2 min ,"))
+    check("abrir a conversa e ler não dispara", not took(bia))
+    show(("listitem", "Bia Souza 10:30 conseguiu ver?"), ("group", "Bia Souza mensagem antiga , ontem ,"),
+         ("group", "Bia Souza oi, tudo bem? , ontem ,"), ("group", "Bia Souza conseguiu ver? , 2 min ,"))
+    check("rolar para cima não dispara com o que é antigo", not took(bia))
+    show(("listitem", "Bia Souza 10:41 e então?"))
+    check("a linha dela na lista mudar também é mensagem", "e então?" in took(bia))
+    show(("listitem", "Bia Souza 10:42 Você: já vi"))
+    check("a linha dela com a sua resposta não é", not took(bia))
+
+    show(front=1, title="(1) Bia Souza - Mensageiro")
+    took(bia)
+    check("com a aba atrás de outra, a tarefa sabe que não lê a conversa", watcher.states[bia.id] == "hidden")
+    show(front=1, title="(2) Davi Lima - Mensageiro")
+    check("mas o número no título ainda vale para quem espera qualquer pessoa", not took(bia) and "2" in watcher.take(anyone, WED))
+    note = Note(9, "Google Chrome", "Bia Souza", "olha o aviso mensagens.exemplo.com", 0)
+    notes.append(note)
+    check("o aviso do Windows com o endereço do site dispara", "olha o aviso" in took(bia))
+    notes.append(Note(10, "Google Chrome", "Bia Souza", "promoção outra.exemplo.com", 0))
+    check("o de outro site, não", not took(bia))
+    watcher.take(anyone, WED)
+    notes.append(Note(11, "Google Chrome", "Bia Souza", "sem dizer o site", 0))
+    check("o de um navegador que não diz o site vale pelo nome", "sem dizer" in took(bia) and not watcher.take(anyone, WED))
+    screen.windows.clear()
+    took(bia)
+    check("fechado, a tarefa diz que não está aberto", watcher.states[bia.id] == "closed")
+
+    show(*side)
+    watcher.poll([bia, anyone])
+    show(("listitem", "Bia Souza 11:00 não lida oi de novo"))
+    watcher.poll([bia, anyone], busy=bia.id)
+    check("enquanto ela roda, o que muda na página não conta para ela", not watcher.take(bia, WED) and watcher.take(anyone, WED))
+    watcher.settle(bia.id)
+    check("e, depois, a página é um novo ponto de partida", not took(bia))
+
+    # ---- uma aba de que só se sabia o título, e um programa
+    screen.windows.clear()
+    tabs[:] = ["Loja", "Pedidos"]
+    page = Task("l", "p", when="change", app="Pedidos", tab="Pedidos")
+    pad = Task("n", "p", when="change", app="Bloco de notas", exe="notepad.exe")
+    screen.browser(5, tabs, 0, "https://loja.exemplo.com/")
+    screen.program(2, "Notas", "notepad.exe", ("text", "Linha um de um texto qualquer que passa de sessenta letras ao todo"))
+    watcher.poll([page, pad])
+    check("a aba que nunca veio à frente fica à espera", watcher.states[page.id] == "hidden" and not watcher.learned)
+    screen.browser(5, tabs, 1, "https://loja.exemplo.com/pedidos?dia=3")
+    watcher.poll([page, pad])
+    check("quando vem, o endereço dela é guardado", watcher.learned == {page.id: "loja.exemplo.com/pedidos"}, str(watcher.learned))
+    page = replace(page, site="loja.exemplo.com/pedidos", tab="")
+    screen.texts["https://loja.exemplo.com/pedidos?dia=3"] = "Pedido 10\nEm separação"
+    watcher.poll([page, pad])
+    screen.texts["https://loja.exemplo.com/pedidos?dia=3"] = "Pedido 10\nEnviado"
+    screen.program(2, "Notas", "notepad.exe", ("text", "Linha um de um texto qualquer que passa de sessenta letras ao todo"), ("text", "Linha dois"))
+    watcher.poll([page, pad]), watcher.poll([page, pad])
+    check("a mudança no site e no programa escolhidos dispara", watcher.take(page, WED) == "Enviado" and watcher.take(pad, WED) == "Linha dois")
+    screen.reads = 0
+    watcher.poll([page, pad, replace(page, id="outra"), bia])
+    check("cada janela é lida uma vez por olhada", screen.reads == 2, str(screen.reads))
 
 
 def asking() -> None:
@@ -420,6 +593,25 @@ def tools() -> None:
     check("mudar o horário mantém a permissão; mudar o pedido a tira", kept and not store.get(made.id).act and store.get(made.id).at == "09:00")
     check("erro volta em português", "programa" in call(server.task_save, prompt="x", when="message")
           and "“Resumo”" in call(server.task_delete, name="nada"))
+    screen = Screen()
+    screen.browser(1, ["Bia Souza - Mensageiro"], 0, "https://mensagens.exemplo.com/c/1")
+    places.Eyes = screen.eyes
+    try:
+        said = call(server.task_save, name="Bia", prompt="Responda", when="message", app="bia")
+        bia = store.named("Bia")
+        check("o nome de uma pessoa, achado no título, vira o site e de quem é a mensagem",
+              (bia.site, bia.word, bia.app) == ("mensagens.exemplo.com", "bia", "mensagens.exemplo.com") and "Acompanha mensagens" in said, said)
+        said = call(server.task_save, change="Bia", app="Programa Fechado")
+        bia = store.named("Bia")
+        check("o que não está aberto fica pelo nome, e a IA fica sabendo", bia.app == "Programa Fechado" and not any(bia.place)
+              and "não está aberto" in said, said)
+        call(server.task_save, change="Bia", app="https://chat.google.com/x", word="Bia Souza")
+        check("um endereço também serve", store.named("Bia").site == "chat.google.com" and store.named("Bia").app == "Google Chat")
+        call(server.task_save, change="Bia", when="daily", at="8:00")
+        check("trocar para um horário solta o programa", not any(store.named("Bia").place) and not store.named("Bia").app)
+    finally:
+        places.Eyes = EYES
+        store.delete(bia.id)
     store.begin(made.id, "teste"), store.end(made.id, "ok", "3 e-mails")
     check("lista e detalhe", "deu certo" in call(server.tasks_list) and "3 e-mails" in call(server.tasks_list, name="Resumo"))
     calls: list = []
@@ -466,7 +658,10 @@ def page() -> None:
     shortcuts.pinned_folder = lambda: Path(folder) / "fixados"
     held: list[bool] = []
     system.keep_awake = held.append
-    taskrunner._titles = lambda: ["(3) WhatsApp - Navegador"]
+    screen = Screen()
+    screen.browser(1, ["(3) WhatsApp", "Bia Souza - Mensageiro", "Loja"], 1, "https://mensagens.exemplo.com/c/1")
+    for i in range(6):
+        screen.program(10 + i, f"Janela {i}", f"programa{i}.exe")
 
     class Fake(QObject):
         assistant_text, tool_used, session_changed = Signal(str), Signal(str), Signal(str)
@@ -493,6 +688,7 @@ def page() -> None:
     chat = test_mascot.FakeChat()
     window = companion.Companion(Settings(log_dir=folder), chat=chat)
     window.tasks._make = Fake
+    window.tasks.watcher.eyes = window.task_page.eyes = screen.eyes()
     window.place_initial()
     window.show()
 
@@ -526,11 +722,47 @@ def page() -> None:
     shot("vazia")
     task_page.new_task(taskpage.IDEAS[1])
     pump()
-    check("a ideia preenche o formulário", task_page.f_extra["app"].text() == "WhatsApp" and task_page.f_prompt.toPlainText())
+    pump(0.3)
+    check("a ideia preenche o formulário e acha o programa dela entre os abertos", task_page.draft.app == "WhatsApp"
+          and task_page.draft.site == "web.whatsapp.com" and task_page.f_prompt.toPlainText() and "atrás de outra aba" in words(), words())
+    shot("mensagem")
+    button("Trocar").click()
+    pump()
+    check("a lista mostra o que está aberto, com as conversas primeiro, e o resto a um clique",
+          list(task_page.where_rows)[0][0] == "web.whatsapp.com" and len(task_page.where_rows) == taskpage.FEW
+          and "Bia Souza - Mensageiro" in words(), words())
+    shot("lista")
+    button("Mostrar mais 3").click()
+    check("mostrar mais traz o resto", len(task_page.where_rows) == 9)
+    task_page.where_rows["mensagens.exemplo.com", "", ""].clicked.emit()
+    pump()
+    check("um clique escolhe, e guarda o endereço em vez do título", task_page.draft.site == "mensagens.exemplo.com"
+          and "lê a conversa na própria página" in words() and not task_page.where_rows, words())
+    task_page.f_extra["word"].setText("Bia Souza")
+    shot("escolhida")
+    screen.browser(1, ["(3) WhatsApp", "Davi Lima - Mensageiro", "Loja"], 1, "https://mensagens.exemplo.com/c/2")
     task_page.look()
     pump(0.3)
-    check("o nome do programa é conferido na hora", "Encontrei: “(3) WhatsApp" in task_page.f_found.text(), task_page.f_found.text())
-    shot("mensagem")
+    check("mudar de conversa não perde a escolha", task_page.draft.site == "mensagens.exemplo.com" and "Davi Lima - Mensageiro" in words()
+          and task_page._read().word == "Bia Souza", words())
+    task_page.choose(None)
+    task_page._show_more()
+    task_page.where_rows["", "", "Loja"].clicked.emit()
+    pump()
+    check("uma aba que ainda não veio à frente diz o que fazer", "Abra esta aba uma vez" in words(), words())
+    screen.browser(1, ["(3) WhatsApp", "Davi Lima - Mensageiro", "Loja"], 2, "https://loja.exemplo.com/pedidos")
+    task_page.look()
+    pump(0.3)
+    check("e se completa sozinha quando ela vem", task_page.draft.site == "loja.exemplo.com" and not task_page.draft.tab, str(task_page.draft))
+    task_page.choose(None)
+    pump()
+    button("Não está na lista").click()
+    pump()
+    task_page.f_name_of.setText("https://chat.google.com/dm/1")
+    button("Usar").click()
+    pump()
+    check("dá para escrever o endereço do que está fechado", task_page.draft.site == "chat.google.com" and task_page.draft.app == "Google Chat"
+          and "Não está aberto agora" in words(), words())
     task_page.new_task()
     pump()
     check("o formulário novo vem em dias úteis, perguntando antes de concluir",
@@ -539,7 +771,7 @@ def page() -> None:
     check("sem pedido, diz o que falta e fica no formulário", task_page.view == "form" and "deve fazer" in task_page.f_error.text())
     task_page.f_name.setText("Relatório <b>da</b> semana")
     task_page.f_prompt.setPlainText("Junte os números e me diga o total.")
-    for when, fields in (("once", {"date", "at"}), ("hourly", {"at"}), ("message", {"app", "word"}), ("manual", set()), ("weekly", {"at"})):
+    for when, fields in (("once", {"date", "at"}), ("hourly", {"at"}), ("message", {"word"}), ("manual", set()), ("weekly", {"at"})):
         task_page.b_when[when].click()
         check(f"“{when}” pede só os campos dele", set(task_page.f_extra) == fields, str(set(task_page.f_extra)))
     task_page.b_day[4].click()
@@ -566,9 +798,9 @@ def page() -> None:
     first = taskrunner.TaskSession.FIRST
     session.permission_requested.emit(first + 1, "mcp__piu__run_steps", "Fazer em sequência:\n1. teclar enter")
     pump()
-    text = window.approval_text.text()
+    text = window.approval_said()
     check("o pedido de aprovação diz que é da tarefa, e não oferece “Sempre”",
-          window.pages.currentIndex() == companion.PAGE_CHAT and "A tarefa “Relatório &lt;b&gt;da" in text and not window.btn_always.isVisible(), text)
+          window.pages.currentIndex() == companion.PAGE_CHAT and "A tarefa “Relatório <b>da" in text and not window.btn_always.isVisible(), text)
     shot("aprovar")
     chat.permission_requested.emit(1, "Bash", "Executar")
     window._decide(True)
@@ -667,7 +899,7 @@ def silence() -> None:
 
 def main() -> None:
     hidden_desktop.protect()
-    parts = (schedule, storage, triggers, asking, silence, runner, tools, page)
+    parts = (schedule, storage, triggers, where, conversation, asking, silence, runner, tools, page)
     wanted = [arg for arg in sys.argv[1:] if arg in {part.__name__ for part in parts}]
     for part in [part for part in parts if not wanted or part.__name__ in wanted]:
         part()
