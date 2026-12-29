@@ -1,9 +1,10 @@
 """Outras conversas deste computador, para a IA ter contexto: só leitura.
 
-Duas fontes:
+Três fontes:
 - ``mascote``: as conversas guardadas pelo próprio mascote (``logs/chats``).
 - ``claude``: as sessões do Claude Code (``~/.claude/projects``), que incluem as abertas na aba Code
-  do app do Claude. As conversas da aba Chat do app ficam na nuvem e não aparecem aqui.
+  do app do Claude. As conversas da aba Chat do app ficam na nuvem e não aparecem aqui;
+- ``hermes``: as conversas com o Hermes Agent no terminal e no app dele (``hermes.py``). As dos mensageiros não entram.
 
 Os arquivos de sessão passam de 100 MB, então nada é lido inteiro: o título e as últimas mensagens
 saem do fim do arquivo, e a busca passa pelas linhas sem interpretar as que não têm o termo.
@@ -18,9 +19,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import hermes
 from .chats import ChatStore, when
 
-SOURCES = ("todas", "mascote", "claude")
+SOURCES = ("todas", "mascote", "claude", "hermes")
 SESSION_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
 ORIGINS = {"claude-desktop": "app do Claude", "cli": "Claude Code no terminal"}
 HIDDEN_ENTRY = "sdk-py"  # sessões abertas por programas (as do mascote já vêm da fonte "mascote")
@@ -267,6 +269,8 @@ def _entries(log_dir: str, source: str, limit: int, root: Path | None) -> list[d
     if source in ("todas", "claude"):
         own = _session_ids(log_dir)
         entries += [item for item in claude_sessions(root, limit + len(own)) if item["id"][7:] not in own]
+    if source in ("todas", "hermes"):
+        entries += hermes.conversations(limit)
     entries.sort(key=lambda item: item["updated"], reverse=True)
     return entries
 
@@ -327,8 +331,15 @@ def reading(log_dir: str, chat: str, last: int = 12, query: str = "", root: Path
             return f"Não achei a sessão {chat}. Veja os ids com chats_list."
         messages = claude_search(path, query, last) if query.strip() else claude_messages(path, last)
         title = f"Sessão do Claude Code {chat}"
+    elif source == "hermes":
+        messages = hermes.messages(key, last, query)
+        if messages is None:
+            return f"Não achei a conversa {chat}. Veja os ids com chats_list."
+        needle = query.casefold().strip()
+        messages = [{**item, "text": _around(item["text"], needle)} for item in messages] if needle else messages
+        title = f"Conversa do Hermes {chat}"
     else:
-        return 'Informe o id como veio de chats_list: "mascote:…" ou "claude:…".'
+        return 'Informe o id como veio de chats_list: "mascote:…", "claude:…" ou "hermes:…".'
     if not messages:
         return f"{title}: nenhuma mensagem" + (f" com “{query.strip()}”." if query.strip() else ".")
     what = f"mensagens com “{query.strip()}”" if query.strip() else "últimas mensagens"
@@ -346,6 +357,9 @@ def searching(log_dir: str, query: str, source: str = "todas", limit: int = 8, r
     for entry in _entries(log_dir, source, SEARCH_FILES, root):
         if entry["source"] == "mascote":
             found = mascot_messages(log_dir, entry["id"][8:], 2, needle) or []
+        elif entry["source"] == "hermes":
+            found = [{**item, "text": _around(item["text"], needle)}
+                     for item in hermes.messages(entry["id"][7:], 2, needle) or []]
         else:
             found = claude_search(Path(entry["path"]), needle, 2)
         hits += [(entry, message) for message in found[-2:]]

@@ -18,6 +18,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 4. Ele instala as dependências, cria os atalhos e registra o plugin `piu` no Claude Code, com ferramentas e skills. A aba Code do app do Claude usa o mesmo plugin.
 5. Peça ao usuário para reabrir o Claude. Ferramentas e skills só carregam numa sessão nova.
 
+Quem usa o Hermes Agent já o encontra no chat do mascote, em **IA**. Para usar as ferramentas do Piu a partir do próprio Hermes, há `.venv\Scripts\python.exe -m piu.hermes_plugin install`. Rode só se o usuário pedir: com ele, quem fala com o Hermes por um mensageiro pode pedir ações neste computador.
+
 Para a aba Chat do app do Claude, o instalador mostra a entrada de `mcpServers` a colar em Configurações > Desenvolvedor.
 
 ## Conferir

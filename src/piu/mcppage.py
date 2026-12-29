@@ -1,6 +1,6 @@
 """Aba MCPs do painel do mascote: os servidores MCP dos modelos locais (Ollama e LM Studio).
 
-Mostra os servidores encontrados (do mascote, do Claude Code, do app do Claude e do LM Studio) com o estado de
+Mostra os servidores encontrados (do mascote, do Claude Code, do app do Claude, do LM Studio e do Hermes) com o estado de
 cada um, liga e desliga, remove os colados e recebe JSON colado. Antes de ativar o que foi colado, mostra o
 comando que ele vai rodar, com os segredos mascarados.
 """
@@ -80,7 +80,7 @@ class McpPage(QWidget):
         column = scroll.column
 
         intro = plain("Ferramentas extras para o Ollama e o LM Studio. Os servidores do Claude Code, do app do "
-                      "Claude e do LM Studio já aparecem na lista, desligados até você ligar.", "note")
+                      "Claude, do LM Studio e do Hermes já aparecem na lista, desligados até você ligar.", "note")
         intro.setWordWrap(True)
         intro.setContentsMargins(S(10), 0, S(10), 0)
         column.addWidget(intro)

@@ -61,6 +61,8 @@
   "codex_path": "",
   "codex_approval_policy": "untrusted",
   "codex_sandbox": "",
+  "hermes_path": "",
+  "hermes_agent": "",
 
   "stt_model": "small",
   "stt_device": "cpu",

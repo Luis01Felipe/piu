@@ -76,7 +76,8 @@ class Settings:
     mascot_speak_replies: bool = True
 
     # --- Chat: provedor de IA, modelo e inteligência ---
-    # Quem responde no chat: "claude" (Claude Code), "codex" (Codex CLI), "ollama" ou "lmstudio".
+    # Quem responde no chat: "claude" (Claude Code), "codex" (Codex CLI), "hermes" (Hermes Agent),
+    # "ollama" ou "lmstudio".
     chat_provider: str = "claude"
     # Modelo e nível de inteligência escolhidos em cada provedor. Vazio = o padrão do provedor.
     # O mascote grava estes valores quando você escolhe no menu do compositor.
@@ -86,7 +87,7 @@ class Settings:
     # até para quem não tem acesso). O mascote grava aqui quando a IA recusa o modelo e o esconde da
     # lista por 7 dias, por provedor e plano: {"claude:Claude Pro|claude-fable-5-2": "AAAA-MM-DD"}.
     chat_unavailable_models: dict = field(default_factory=dict)
-    # Skills (pastas com SKILL.md). No Claude e no Codex, as que você já tem neles; nos modelos locais,
+    # Skills (pastas com SKILL.md). No Claude, no Codex e no Hermes, as que você já tem neles; nos modelos locais,
     # as de ~/.claude/skills, ~/.codex/skills, <projeto>/skills e das pastas de skill_dirs (separadas por ;).
     chat_skills: bool = True
     # Modo automático: a IA age sem pedir aprovação a cada passo. No Claude, quem aprova ou barra cada
@@ -122,6 +123,10 @@ class Settings:
     codex_path: str = ""
     codex_approval_policy: str = "untrusted"
     codex_sandbox: str = ""
+    # Hermes Agent: caminho do executável (vazio = procurar) e o agente (profile) que responde no chat. Vazio = o padrão.
+    # O modelo, as contas, os MCPs e a memória são os do próprio Hermes.
+    hermes_path: str = ""
+    hermes_agent: str = ""
 
     # --- Microfone (Whisper local) ---
     stt_model: str = "small"  # tiny, base, small, medium (models/whisper-<tamanho>)

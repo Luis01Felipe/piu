@@ -7,7 +7,7 @@
 
 O Piu é um copiloto de mesa. Ele é um mascote que fica no canto da tela: você conversa com ele por texto ou voz, aponta coisas na tela, e ele vê, clica, digita e roda comandos com a sua aprovação. Você também comanda o mascote com gestos de mão, pela webcam.
 
-O chat funciona com a IA que você tem: **Claude**, **Codex**, **Ollama** ou **LM Studio**. Você escolhe a IA, o modelo e o nível de inteligência no próprio chat.
+O chat funciona com a IA que você tem: **Claude**, **Codex**, **Hermes Agent**, **Ollama** ou **LM Studio**. Você escolhe a IA, o modelo e o nível de inteligência no próprio chat.
 
 https://github.com/user-attachments/assets/fb9287b0-f320-4a0f-aa58-fcc9493cafab
 
@@ -80,13 +80,14 @@ O mascote procura as IAs instaladas e mostra só as que encontra. A lista de mod
 | :--- | :--- | :--- |
 | **Claude** | [Claude Code](https://claude.com/claude-code) com login feito. | O Claude Code. Os modelos são os do seu plano. |
 | **Codex** | [Codex CLI](https://github.com/openai/codex) com login feito (`codex login`). | O Codex. Os modelos são os da sua conta. |
+| **Hermes** | [Hermes Agent](https://hermesagent.com) configurado (`hermes setup`). | O Hermes, com os agentes, as skills, a memória e os MCPs que você já tem nele. Veja [Hermes Agent](https://github.com/Luis01Felipe/piu/wiki/Hermes-Agent). |
 | **Ollama** | [Ollama](https://ollama.com) aberto, com um modelo baixado. | O mascote. |
 | **LM Studio** | [LM Studio](https://lmstudio.ai) com o servidor local ligado. | O mascote. |
 
 Com o Ollama e o LM Studio, o mascote acrescenta o que falta ao modelo local:
 
 - **Ferramentas.** PowerShell, leitura e edição de arquivos, busca e as ferramentas de tela, mouse e teclado deste projeto.
-- **MCPs.** Os servidores MCP que você já usa no Claude Code, no app do Claude e no LM Studio aparecem na aba **MCPs** (em **Ajustes > O que a IA pode usar > MCPs dos modelos locais**), desligados até você ligar. Para um servidor novo, cole o JSON dele na aba: vale `{"mcpServers": {...}}`, `{"nome": {...}}` ou o comando `claude mcp add-json`. Servidores por programa local (`command`) e por endereço (`url`, HTTP ou SSE) funcionam. Pelo menu de gestos, **Ajustes > MCPs dos modelos locais** liga e desliga cada um com os dedos.
+- **MCPs.** Os servidores MCP que você já usa no Claude Code, no app do Claude, no LM Studio e no Hermes aparecem na aba **MCPs** (em **Ajustes > O que a IA pode usar > MCPs dos modelos locais**), desligados até você ligar. Para um servidor novo, cole o JSON dele na aba: vale `{"mcpServers": {...}}`, `{"nome": {...}}` ou o comando `claude mcp add-json`. Servidores por programa local (`command`) e por endereço (`url`, HTTP ou SSE) funcionam. Pelo menu de gestos, **Ajustes > MCPs dos modelos locais** liga e desliga cada um com os dedos.
 - **Skills.** Pastas com `SKILL.md` em `plugin/skills/` (as que vêm com o Piu), `skills/`, `~/.claude/skills`, `~/.codex/skills` e `~/.agents/skills`.
 - **Contexto.** O começo da conversa vira um resumo quando o contexto enche. O comando `/compact` faz isso na hora.
 - **Subagentes.** O modelo delega uma tarefa a um subagente, que devolve só o relatório.
@@ -117,13 +118,13 @@ O instalador registra o Piu como um [plugin do Claude Code](https://code.claude.
 
 O plugin traz também o agente `ajudante`, que o Claude chama para fazer uma parte da tarefa numa tela invisível.
 
-O suporte ao Codex, ao Ollama e ao LM Studio é novo. Os testes automáticos usam servidores simulados. Relate problemas nas [issues](https://github.com/Luis01Felipe/piu/issues).
+O suporte ao Codex, ao Hermes, ao Ollama e ao LM Studio é novo. Os testes automáticos usam servidores simulados. Relate problemas nas [issues](https://github.com/Luis01Felipe/piu/issues).
 
 ## Requisitos
 
 - Windows 10 ou 11.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/). Ele instala o Python 3.12 do projeto.
-- Uma IA para o chat: [Claude Code](https://claude.com/claude-code) ou Codex CLI com login feito, ou Ollama ou LM Studio com um modelo baixado. Com o Claude e o Codex, o uso conta no seu plano.
+- Uma IA para o chat: [Claude Code](https://claude.com/claude-code) ou Codex CLI com login feito, Hermes Agent configurado, ou Ollama ou LM Studio com um modelo baixado. Com o Claude e o Codex, o uso conta no seu plano.
 - Webcam para os gestos e microfone para a voz. Os dois são opcionais.
 - Cerca de 2 GB de disco, contando dependências e o modelo de voz.
 
@@ -175,11 +176,11 @@ Todos podem ser trocados no `config.json`.
 
 Este projeto dá ao Claude o mesmo alcance que você tem no teclado e no mouse. Leia [Segurança e privacidade](https://github.com/Luis01Felipe/piu/wiki/Segurança-e-privacidade) antes de usar. O essencial:
 
-- **O que sai da máquina.** Capturas de tela, fotos da webcam pedidas pelo Claude, arquivos lidos, saídas de comandos, marcações e texto selecionado entram na conversa e são enviados ao serviço da IA em uso (Anthropic no Claude, OpenAI no Codex). Com o Ollama e o LM Studio, a conversa fica na sua máquina. Não deixe na tela dados que você não pode compartilhar. Siga a política de segurança da informação da sua empresa.
+- **O que sai da máquina.** Capturas de tela, fotos da webcam pedidas pelo Claude, arquivos lidos, saídas de comandos, marcações e texto selecionado entram na conversa e são enviados ao serviço da IA em uso (Anthropic no Claude, OpenAI no Codex, o provedor que você configurou no Hermes). Com o Ollama e o LM Studio, a conversa fica na sua máquina. Não deixe na tela dados que você não pode compartilhar. Siga a política de segurança da informação da sua empresa.
 - **O que fica na máquina.** O vídeo da câmera e o áudio do microfone são processados localmente (MediaPipe e Whisper) e não são gravados. As conversas do mascote ficam em `logs/chats`, a memória das conversas com modelos locais em `logs/local_sessions` e os fatos que a IA guardou em `logs/memoria.md`, sem criptografia.
 - **Navegador.** Com o navegador do Chrome ligado, a IA vê as páginas abertas no seu Chrome, inclusive as com login. O que ela lê entra na conversa.
 - **Servidores MCP.** Um servidor MCP é um programa que roda no seu computador, com o seu usuário. Ligue só os que você conhece. Antes de ativar um servidor colado, a aba **MCPs** mostra o comando que ele vai rodar. Valores de `env`, cabeçalhos e chaves no endereço aparecem mascarados (`•••`) na tela e nos avisos, mas ficam gravados como texto no `mcp.json` do mascote. Um servidor com endereço na internet recebe o que a IA mandar para ele.
-- **Aprovação.** Comandos que alteram algo, edições de arquivo, cliques e digitação pedem a sua aprovação. Leia o pedido antes de permitir.
+- **Aprovação.** Comandos que alteram algo, edições de arquivo, cliques e digitação pedem a sua aprovação. Leia o pedido antes de permitir. Com o Hermes, os comandos comuns do terminal dele rodam sem perguntar: ele só pergunta nos que considera perigosos.
 - **Modo automático.** Vem desligado. Ligado, a IA age sem pedir aprovação a cada passo. Use quando confiar na tarefa, e pause com `Ctrl+Alt+F12` se algo sair do esperado.
 - **Contexto.** Cada mensagem leva o monitor em que o mascote está e o título da janela que você estava usando.
 - **Telas invisíveis.** O navegador delas é novo e vazio: não tem as suas contas, os seus favoritos nem as suas extensões. A pasta dele é apagada quando a tela fecha. Os programas abertos lá rodam com o seu usuário e alcançam os seus arquivos.
@@ -210,7 +211,7 @@ A [wiki](https://github.com/Luis01Felipe/piu/wiki) tem o guia completo:
 .venv\Scripts\python.exe tests\run_all.py
 ```
 
-Roda as suítes que não mexem no mouse, não ligam a câmera e não chamam nenhuma IA. O Codex, o Ollama e o LM Studio são simulados. São as mesmas do CI, que roda a cada envio ao GitHub.
+Roda as suítes que não mexem no mouse, não ligam a câmera e não chamam nenhuma IA. O Codex, o Hermes, o Ollama e o LM Studio são simulados. São as mesmas do CI, que roda a cada envio ao GitHub.
 
 As janelas dos testes abrem numa área de trabalho oculta do Windows: nada pisca na sua tela e você pode continuar usando o computador. Para ver as janelas, rode com `--visible`.
 
@@ -256,7 +257,10 @@ src/piu/
   mcppage.py        aba MCPs do painel: servidores dos modelos locais, colar JSON, ligar e desligar
   mcpservers.py     onde estão os servidores MCP, quais estão ligados, formato colado e máscara dos segredos
   chat.py           chat do mascote: escolhe a IA, o modelo e a inteligência, e cuida das aprovações
-  providers/        uma IA por arquivo: claude.py, codex.py e local.py (Ollama e LM Studio)
+  hermes.py         leitura do Hermes Agent: agentes, skills, servidores MCP e conversas
+  hermes_plugin.py  leva o Piu para dentro do Hermes, se o usuário pedir
+  gate.py           aprovação e espera das ferramentas do Piu quando a IA é o Hermes
+  providers/        uma IA por arquivo: claude.py, codex.py, hermes.py e local.py (Ollama e LM Studio)
                     localtools.py, skills.py e mcpclient.py dão ferramentas, skills e MCPs aos modelos locais
   launch.py         abre o mascote sem janela de terminal
   chats.py          conversas guardadas em logs/chats

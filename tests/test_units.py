@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 TMP = tempfile.mkdtemp(prefix="piu-units-")
 os.environ["PIU_CONFIG"] = os.path.join(TMP, "config.json")  # nunca o config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 
 import numpy as np  # noqa: E402
 
@@ -283,7 +284,8 @@ def test_shortcuts() -> None:
           path.name == "Piu.lnk" and shortcuts.exists("menu", menu)
           and info["target"].lower().endswith("pythonw.exe")
           and info["args"] in (f'"{shortcuts.LAUNCHER}"', "-m piu.companion")
-          and os.path.samefile(info["folder"], shortcuts.PROJECT_ROOT) and "gesto.ico" in info["icon"], str(info))
+          and os.path.samefile(info["folder"], shortcuts.PROJECT_ROOT) and os.path.basename(info["icon"]).startswith(("gesto.ico", "mascote-")),
+          str(info))  # numa instalação em uso, o ícone é o do mascote que a pessoa montou
     startup = os.path.join(TMP, "atalhos", "inicializar")
     info = shortcuts.read(shortcuts.create("startup", startup))
     check("atalho de abrir com o Windows abre o mascote minimizado",

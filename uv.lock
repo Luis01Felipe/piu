@@ -1274,7 +1274,7 @@ wheels = [
 
 [[package]]
 name = "piu"
-version = "1.18.0"
+version = "1.19.0"
 source = { editable = "." }
 dependencies = [
     { name = "claude-agent-sdk" },
@@ -1291,6 +1291,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pyside6-essentials" },
     { name = "pywin32", marker = "sys_platform == 'win32'" },
+    { name = "pyyaml" },
     { name = "sounddevice" },
     { name = "winrt-windows-applicationmodel", version = "3.2.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' and sys_platform == 'win32'" },
     { name = "winrt-windows-applicationmodel", version = "4!10.0.28000.3231", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and sys_platform == 'win32'" },
@@ -1317,6 +1318,7 @@ requires-dist = [
     { name = "psutil", specifier = ">=5.9" },
     { name = "pyside6-essentials", specifier = ">=6.7" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
+    { name = "pyyaml", specifier = ">=6" },
     { name = "sounddevice", specifier = ">=0.4" },
     { name = "winrt-windows-applicationmodel", marker = "sys_platform == 'win32'", specifier = ">=3.2" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'", specifier = ">=3.2" },

@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 TMP = Path(tempfile.mkdtemp(prefix="piu-control-"))
 os.environ["PIU_CONFIG"] = str(TMP / "config.json")  # nunca o config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 
 from piu import __version__, control, finder, focus, guides, mcpservers, plugin, registration, steps, uia  # noqa: E402
 from piu.forgive import forgive  # noqa: E402

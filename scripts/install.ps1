@@ -135,5 +135,5 @@ if (Test-Path (Join-Path $env:USERPROFILE ".claude\.credentials.json")) {
 } else {
     Write-Host "3. Não encontrei o login do Claude Code. O chat do mascote precisa de uma IA:" -ForegroundColor Yellow
     Write-Host "   instale o Claude Code, rode 'claude' num terminal e entre na sua conta."
-    Write-Host "   Ou use o Codex CLI (codex login), o Ollama ou o LM Studio: o mascote mostra as IAs que encontrar."
+    Write-Host "   Ou use o Codex CLI (codex login), o Hermes Agent (hermes setup), o Ollama ou o LM Studio: o mascote mostra as IAs que encontrar."
 }

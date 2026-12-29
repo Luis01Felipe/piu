@@ -14,11 +14,11 @@ from typing import Annotated, Literal, Optional
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ImageContent, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import (
-    __version__, control, desks, finder, guides, hands, history, memory, places, quiet, screen, system, tasks, uia,
+    __version__, control, desks, finder, gate, guides, hands, history, memory, places, quiet, screen, system, tasks, uia,
     updater, win32_input,
 )
 from . import steps as steps_mod
@@ -94,7 +94,27 @@ usuário.
 
 class _Server(MCPServer):
     async def call_tool(self, name, arguments, context=None):
-        return await super().call_tool(name, forgive(name, arguments, self._tool_input_schema(name)), context)
+        arguments = forgive(name, arguments, self._tool_input_schema(name))
+        work = functools.partial(super().call_tool, name, arguments, context)
+        if not gate.ON:
+            return await work()
+        try:
+            result = await (GATE.result(arguments.get("number", "")) if name == "wait_result" else
+                            GATE.run(name, arguments, work))
+        except (gate.Refused, ToolError) as exc:
+            # Como texto, e não como erro: o Hermes para de usar por um minuto o servidor que devolve três erros
+            # seguidos, e um "não" do usuário ou um botão que não apareceu não são defeito dele.
+            result = f"Não deu certo: {exc}"
+        return CallToolResult(content=[TextContent(type="text", text=result)]) if isinstance(result, str) else result
+
+    async def list_tools(self, *args, **kwargs):
+        found = await super().list_tools(*args, **kwargs)
+        if gate.ON:
+            GATE.listed()
+        return found
+
+
+GATE = gate.Gate(lambda: rt().settings.log_dir)
 
 
 mcp = _Server("piu", title="Piu (controle do PC)", instructions=INSTRUCTIONS, version=__version__)
@@ -1098,7 +1118,7 @@ def control_status() -> str:
     return "\n".join(lines)
 
 
-ChatSource = Literal["todas", "mascote", "claude"]
+ChatSource = Literal["todas", "mascote", "claude", "hermes"]
 CHATS_OFF = "O acesso às outras conversas está desligado neste computador (chat_history em config.json)."
 
 
@@ -1267,7 +1287,8 @@ def task_delete(name: Annotated[str, Field(description="O nome da tarefa.")]) ->
 @tool(title="Listar conversas", read_only=True)
 def chats_list(
     source: Annotated[ChatSource, Field(description="mascote = conversas do chat do mascote; claude = sessões "
-                                                    "do Claude Code, inclusive as do app do Claude.")] = "todas",
+                                                    "do Claude Code, inclusive as do app do Claude; hermes = conversas "
+                                                    "com o Hermes Agent.")] = "todas",
     query: Annotated[str, Field(description="Filtra pelo título ou pela pasta do projeto.")] = "",
     limit: Annotated[int, Field(ge=1, le=40)] = 12,
 ) -> str:
@@ -1281,7 +1302,7 @@ def chats_list(
 
 @tool(title="Ler conversa", read_only=True)
 def chats_read(
-    chat: Annotated[str, Field(description='O id que veio de chats_list: "mascote:…" ou "claude:…".')],
+    chat: Annotated[str, Field(description='O id que veio de chats_list: "mascote:…", "claude:…" ou "hermes:…".')],
     last: Annotated[int, Field(ge=1, le=40, description="Quantas mensagens trazer, a partir do fim.")] = 12,
     query: Annotated[str, Field(description="Traz só as mensagens que contêm este termo.")] = "",
 ) -> str:
@@ -1356,7 +1377,8 @@ def guide(topic: Annotated[str, Field(description="Nome do guia. Vazio = a lista
 NOT_ON_TASK = (
     "mouse_move", "mouse_click", "mouse_drag", "mouse_scroll", "type_text", "press_keys", "window_focus", "window_action",
     "app_launch", "clipboard_set", "process_kill", "camera_snapshot", "gestures_start", "gestures_stop", "gestures_status",
-    "gestures_wait", "gesture_ask", "memory_save", "memory_forget", "task_save", "task_run", "task_delete")
+    "gestures_wait", "gesture_ask", "memory_save", "memory_forget", "task_save", "task_run", "task_delete",
+    *(("ask_user",) if gate.ON else ()))
 
 
 def _add_guides() -> None:
@@ -1371,6 +1393,30 @@ def _add_guides() -> None:
                 description=item.description if path == item.path else None, mime_type="text/markdown",
                 fn=functools.partial(path.read_text, encoding="utf-8")))
 
+
+if gate.ON:
+    # O Hermes desiste de uma ferramenta em 30 segundos: a que passa disso é buscada por aqui.
+    @tool(title="Buscar o resultado", read_only=True)
+    def wait_result(number: Annotated[str, Field(description="O número que a ferramenta devolveu.")]) -> str:
+        """Espera uma ação do Piu que ainda não terminou e devolve o resultado dela.
+
+        Use quando uma ferramenta responder "Ainda em andamento". Se voltar a mesma resposta, chame de novo."""
+        raise ToolError(f"Quem responde é _Server.call_tool ({number}).")  # aqui fica só a descrição para a IA
+
+    @tool(title="Perguntar ao usuário", read_only=True)
+    def ask_user(
+        question: Annotated[str, Field(description="A pergunta, em uma frase.")],
+        options: Annotated[list[str], Field(description="De duas a quatro opções curtas e diferentes.")],
+        several: Annotated[bool, Field(description="O usuário pode marcar mais de uma?")] = False,
+    ) -> str:
+        """Pergunta algo com opções ao usuário, num cartão do mascote, e devolve a escolha dele.
+
+        Ele responde com um clique, mostrando os dedos ou ditando outra resposta. Use quando a escolha é dele. Não
+        pergunte o que você pode decidir sozinho."""
+        try:
+            return GATE.ask(question, options, several)
+        except gate.Refused as exc:
+            raise ToolError(str(exc)) from exc
 
 _add_guides()
 if ON_TASK:

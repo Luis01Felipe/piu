@@ -1,7 +1,7 @@
 """Base dos provedores de IA do chat: o que cada um oferece e o que todos compartilham.
 
-Um provedor liga o chat do mascote a um sistema de IA (Claude Code, Codex, Ollama, LM Studio).
-Quem tem agente próprio (Claude Code, Codex) cuida de skills, MCPs, compactação e subagentes;
+Um provedor liga o chat do mascote a um sistema de IA (Claude Code, Codex, Hermes, Ollama, LM Studio).
+Quem tem agente próprio (Claude Code, Codex, Hermes) cuida de skills, MCPs, compactação e subagentes;
 o provedor só traduz. Para os modelos locais, o agente é o deste projeto (``local.py``).
 """
 
@@ -24,7 +24,7 @@ AUTO_ALLOW = {
     "screenshot", "screen_zoom", "screen_info", "cursor_position", "mouse_move", "mouse_scroll",
     "window_list", "window_focus", "process_list", "system_info", "speak", "speech_stop", "speech_voices",
     "gestures_start", "gestures_stop", "gestures_status", "gestures_wait",
-    "gesture_ask", "control_status", "wait", "mascot_show",
+    "gesture_ask", "ask_user", "control_status", "wait", "mascot_show",
     "screen_find", "screen_read", "wait_for", "file_search", "guide", "tasks_list",
     "hidden_screens",  # só fecha telas que a própria IA abriu
     "chats_list", "chats_read", "chats_search",  # só leem as conversas guardadas neste computador
@@ -35,11 +35,11 @@ NO_MEMORY = "Não consegui retomar a memória desta conversa; continuo sem ela"
 
 EFFORT_LABELS = {
     "": "Padrão", "off": "Desligada", "on": "Ligada", "none": "Nenhuma", "minimal": "Mínima", "low": "Baixa",
-    "medium": "Média", "high": "Alta", "xhigh": "Extra", "max": "Máxima",
+    "medium": "Média", "high": "Alta", "xhigh": "Extra", "max": "Máxima", "ultra": "Ultra",
 }
 
 # No modo automático, o que ainda pede a confirmação do usuário quando quem decide é o mascote
-# (Codex, Ollama e LM Studio). No Claude, quem decide é a verificação de segurança do Claude Code.
+# (Codex, Hermes, Ollama e LM Studio). No Claude, quem decide é a verificação de segurança do Claude Code.
 ASK_ALWAYS = {"process_kill", "camera_snapshot", "task_save", "task_delete"}
 SHELL_TOOLS = {"Bash", "PowerShell", "exec", "shell"}
 # Comandos difíceis de desfazer: apagar, mexer em disco, desligar, encerrar processos, registro,
@@ -684,6 +684,9 @@ class Backend:
         raise NotImplementedError
 
     async def interrupt(self) -> None: ...
+
+    def tools_ready(self) -> None:
+        """O servidor do Piu avisou que a IA recebeu as ferramentas (só o do Hermes avisa)."""
 
     async def close(self) -> None: ...
 
