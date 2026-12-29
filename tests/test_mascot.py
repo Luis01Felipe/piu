@@ -2347,8 +2347,22 @@ def main() -> None:
     last = window.chat_data["messages"][-1]
     check("sem conta no Hermes, o cartão leva à configuração dele", last["role"] == "problem" and last["actions"] == ["setup"]
           and "Claude" not in last["title"] + last["text"], str(last))
+    loose: list = []
+
+    class Eye(QObject):
+        def eventFilter(self, seen, event):  # noqa: N802 - nome do Qt
+            if event.type() == QEvent.Type.Show and seen.isWidgetType() and seen.isWindow() \
+                    and seen.windowType() == Qt.WindowType.Window:
+                loose.append(type(seen).__name__)
+            return False
+
+    eye = Eye()
+    app.installEventFilter(eye)
     reopen()
+    app.removeEventFilter(eye)
     check("e a primeira opção da mão também", labels()[0] == "Configurar o Hermes", str(labels()))
+    check("ao abrir, nenhum pedaço do menu de gestos pisca como uma janela solta", not loose
+          and any(row.value.text() for row in window._gmenu.findChildren(companion_module.GestureRow)), str(loose))
     window.close_gesture_menu()
     window._login_needed = False
     ran: list = []

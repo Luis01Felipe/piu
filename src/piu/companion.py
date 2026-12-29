@@ -1125,8 +1125,8 @@ class GestureRow(QFrame):
         text.setProperty("off", "false" if enabled else "true")
         row.addWidget(text, 1)
         self.value = plain(value if len(value) <= 22 else value[:21] + "…", "popvalue")
-        self.value.setVisible(bool(value))
         row.addWidget(self.value)
+        self.value.setVisible(bool(value))  # só depois de entrar na linha: sem dona, ele apareceria como uma janela solta
 
     def set_progress(self, progress: float | None) -> None:
         if progress != self._progress:
