@@ -11,7 +11,7 @@ Python desta instalação, dentro da pasta de plugins do agente. Quem liga e des
 
     python -m piu.hermes_plugin install      copia o plugin e o liga no agente escolhido
     python -m piu.hermes_plugin status       mostra se está ligado
-    python -m piu.hermes_plugin uninstall    desliga e apaga a pasta
+    python -m piu.hermes_plugin uninstall    tira o plugin do Hermes
 """
 
 from __future__ import annotations
@@ -140,11 +140,12 @@ def install(settings: Settings, agent: str = "", run=_hermes) -> list[str]:
 
 
 def uninstall(settings: Settings, agent: str = "", run=_hermes) -> list[str]:
+    """Tira o plugin pelo comando do Hermes, que também limpa as listas e as permissões que ele guardou para o Piu."""
     now = status(agent)
     if not now.installed:
         return ["O plugin não está instalado no Hermes."]
-    if now.enabled:
-        run(settings, agent, "plugins", "disable", NAME)
+    if now.enabled or hermes.find(settings):
+        run(settings, agent, "plugins", "remove", NAME)
     shutil.rmtree(folder(agent), ignore_errors=True)
     if folder(agent).exists():
         return [f"Plugin {NAME} desligado no Hermes. Ele está usando a pasta agora: feche-o e rode de novo para apagá-la."]

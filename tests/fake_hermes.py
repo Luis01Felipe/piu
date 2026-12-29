@@ -194,7 +194,7 @@ def main() -> None:
     args = sys.argv[1:]
     if args[:1] == ["-p"]:
         args = args[2:]
-    if args[:1] == ["plugins"]:  # `hermes plugins enable|disable <nome>`
+    if args[:1] == ["plugins"]:  # `hermes plugins enable|remove <nome>`
         record("cli", args)
         if os.environ.get("FAKE_HERMES_REFUSE"):
             sys.stdout.buffer.write("✗ Enable refused\nconfig.yaml is unchanged.\n".encode("utf-8"))

@@ -462,7 +462,8 @@ def test_plugin() -> None:
     check("versão nova do Piu atualiza a cópia que está no Hermes", hermes_plugin.ensure(settings) == ["default"]
           and hermes_plugin.status().version == hermes_plugin.__version__ and not (target / "skills" / "antiga").exists())
     hermes_plugin.uninstall(settings)
-    check("tirar desliga e apaga a pasta", sent("cli")[-1] == ["plugins", "disable", "piu"] and not target.exists())
+    check("tirar usa o comando do Hermes, que não deixa rastro na configuração, e a pasta some",
+          sent("cli")[-1] == ["plugins", "remove", "piu"] and not target.exists())
     write(HOME / "config.yaml", config)
 
     write(target / "plugin.json", "{}")
