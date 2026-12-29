@@ -5,7 +5,8 @@ O Ollama e o LM Studio não abrem servidores MCP sozinhos para o mascote: quem a
 - o arquivo do mascote (``mcp_config`` ou ``<projeto>/mcp.json``), onde ficam os que você cola na aba MCPs;
 - o Claude Code (``~/.claude.json``: os do usuário e os de cada projeto);
 - o app do Claude (``claude_desktop_config.json``);
-- o LM Studio (``~/.lmstudio/mcp.json``).
+- o LM Studio (``~/.lmstudio/mcp.json``);
+- o Hermes Agent (``config.yaml`` de cada agente).
 
 Os do arquivo do mascote vêm ligados; os dos outros programas vêm desligados até você ligar. O estado de cada um
 fica em ``mcp_enabled`` no ``config.json``. Valores de ``env`` e de cabeçalhos nunca aparecem na tela nem nos
@@ -23,6 +24,7 @@ import threading
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
+from . import hermes
 from .config import PROJECT_ROOT, Settings, save_settings
 
 SERVER_NAME = "piu"  # o servidor do próprio mascote, sempre ligado (igual a providers.base)
@@ -32,7 +34,9 @@ OWN = "mascote"
 CLAUDE_CODE = "claude-code"
 CLAUDE_APP = "claude-app"
 LMSTUDIO = "lmstudio"
-ORIGIN_LABELS = {OWN: "Mascote", CLAUDE_CODE: "Claude Code", CLAUDE_APP: "App do Claude", LMSTUDIO: "LM Studio"}
+HERMES = "hermes"
+ORIGIN_LABELS = {OWN: "Mascote", CLAUDE_CODE: "Claude Code", CLAUDE_APP: "App do Claude", LMSTUDIO: "LM Studio",
+                 HERMES: "Hermes"}
 
 WARNING = ("Um servidor MCP é um programa que roda no seu computador, com o seu usuário, e pode ler arquivos, "
            "abrir sites e mexer no que você mexe. Só ative o que você conhece.")
@@ -46,6 +50,7 @@ class Server:
     entry: dict
     origin: str
     sources: list[str] = field(default_factory=list)  # de onde veio, para mostrar: "Claude Code · projeto X"
+    agent: str = ""  # o agente do Hermes que tem este servidor
 
     @property
     def own(self) -> bool:
@@ -361,7 +366,7 @@ def discover(settings: Settings) -> list[Server]:
     configurações diferentes ganham o nome da origem (``playwright-lmstudio``)."""
     found: dict[str, Server] = {}
 
-    def add(name: str, raw, origin: str, label: str) -> None:
+    def add(name: str, raw, origin: str, label: str, agent: str = "") -> None:
         try:
             entry = normalize(raw)
         except ValueError:
@@ -378,7 +383,7 @@ def discover(settings: Settings) -> list[Server]:
             key = clean_name(f"{key}-{origin}")
             if key in found:
                 return
-        found[key] = Server(key, entry, origin, [label])
+        found[key] = Server(key, entry, origin, [label], agent)
 
     own = _read(own_path(settings)) or {}
     for name, raw in (own.get("mcpServers") or {}).items():
@@ -390,6 +395,10 @@ def discover(settings: Settings) -> list[Server]:
         for block_label, servers in _blocks(origin, label, data):
             for name, raw in servers.items():
                 add(name, raw, origin, block_label)
+    for agent in hermes.agents():
+        label = ORIGIN_LABELS[HERMES] + ("" if agent.name == hermes.DEFAULT else f" · agente {agent.label}")
+        for name, raw in hermes.mcp_servers(agent.name).items():
+            add(name, raw, HERMES, label, agent.name)
     return list(found.values())
 
 
@@ -409,7 +418,8 @@ def set_enabled(settings: Settings, name: str, on: bool) -> None:
 
 
 def enabled_servers(settings: Settings) -> dict[str, dict]:
-    return {server.name: server.entry for server in discover(settings) if is_enabled(settings, server)}
+    return {server.name: hermes.fill(server.entry, server.agent) if server.origin == HERMES else server.entry
+            for server in discover(settings) if is_enabled(settings, server)}
 
 
 # ------------------------------------------------------ arquivo do mascote ----

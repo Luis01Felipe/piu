@@ -62,8 +62,10 @@ def _hermes(settings: Settings, agent: str, *args: str, timeout: float = 300.0) 
     except OSError as exc:
         raise PluginError(f"Não consegui abrir o Hermes: {exc}") from None
     if done.returncode != 0:
-        lines = [line.strip() for line in (done.stderr + "\n" + done.stdout).splitlines() if line.strip()]
-        raise PluginError(f"O Hermes recusou `hermes {' '.join(args)}`: {lines[-1][:300] if lines else 'sem detalhe'}")
+        # O motivo vem depois de um ✗, quebrado em várias linhas. Sem ele, vale a última linha.
+        said = " ".join((done.stdout + "\n" + done.stderr).partition("✗")[2].partition("Traceback")[0].split())
+        lines = [line.strip() for line in (done.stdout + "\n" + done.stderr).splitlines() if line.strip()]
+        raise PluginError(f"O Hermes recusou `hermes {' '.join(args)}`: {(said or (lines or ['sem detalhe'])[-1])[:300]}")
     return done.stdout
 
 
@@ -125,9 +127,14 @@ def install(settings: Settings, agent: str = "", run=_hermes) -> list[str]:
         raise PluginError(hermes.NOT_FOUND)
     if not hermes.home(agent).is_dir():
         raise PluginError("O Hermes ainda não foi configurado neste computador. Rode `hermes setup` primeiro.")
-    target = folder(agent)
+    target, before = folder(agent), status(agent).installed
     write(target)
-    run(settings, agent, "plugins", "enable", NAME)
+    try:
+        run(settings, agent, "plugins", "enable", NAME)
+    except PluginError:
+        if not before:  # nada fica pela metade
+            shutil.rmtree(target, ignore_errors=True)
+        raise
     return [f"Plugin {NAME} ligado no Hermes, em {target}."]
 
 

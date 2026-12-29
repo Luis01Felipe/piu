@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 TMP = Path(tempfile.mkdtemp(prefix="piu-telas-"))
 os.environ["PIU_CONFIG"] = str(TMP / "config.json")  # nunca o config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 (TMP / "config.json").write_text(json.dumps({"log_dir": str(TMP / "logs"), "hotkey_pause_claude": "",
                                              "hotkey_toggle_gestures": ""}), encoding="utf-8")
 

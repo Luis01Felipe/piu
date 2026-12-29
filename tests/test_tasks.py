@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 os.environ["PIU_CONFIG"] = os.path.join(tempfile.mkdtemp(prefix="piu-tarefas-"), "config.json")  # nunca o config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 
 import hidden_desktop  # noqa: E402
 from piu import ipc, places, tasks, uia  # noqa: E402

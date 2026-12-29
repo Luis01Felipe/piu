@@ -17,7 +17,6 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 from .. import hermes, ipc
 from ..config import Settings
@@ -32,7 +31,6 @@ TOOLS_TIMEOUT = 2.0  # o aviso de que o Hermes leu as ferramentas do Piu chega a
 WHOLE = 60  # um primeiro pedaço maior que isso não está sendo escrito aos poucos: pode ser o aviso de uma falha
 HOLD = 0.5  # segundos que ele espera para saber
 QUIET = 4.0  # segundos sem novidade que encerram uma resposta que o Hermes começou sozinho
-FOLDER = Path(os.path.expanduser("~")) / ".piu"  # onde ficam as instruções que o Hermes lê ao abrir a conversa
 
 NOTES = """
 
@@ -149,7 +147,7 @@ class HermesBackend(Backend):
 
     def _workspace(self) -> str:
         """A pasta da conversa, com as instruções do Piu no arquivo que o Hermes lê ao abri-la."""
-        folder = FOLDER / ("hermes-tarefas" if self.task else "hermes")
+        folder = hermes.WORK / (hermes.TASK_FOLDER if self.task else hermes.CHAT_FOLDER)
         folder.mkdir(parents=True, exist_ok=True)
         text = system_prompt(self.who, "o da sua ferramenta `terminal`", task=self.task) + NOTES + "\n"
         path = folder / ".hermes.md"
@@ -459,10 +457,10 @@ class HermesBackend(Backend):
             shown, about = COMMANDS.get(name, (name, " ".join(str(command.get("description") or "").split())[:300]))
             hint = str((command.get("input") or {}).get("hint") or "")
             skills.append(SkillInfo(shown, about, "" if name in COMMANDS else hint, "command"))
-        if self.settings.chat_skills:
-            taken = {skill.name for skill in skills}
-            found = await asyncio.to_thread(hermes.skills, self.agent)
-            skills += [SkillInfo(name, about) for name, about in found if name not in taken]
+        # As skills são do Hermes, e ele as usa por conta própria: o ajuste "Usar skills" não vale aqui.
+        taken = {skill.name for skill in skills}
+        found = await asyncio.to_thread(hermes.skills, self.agent)
+        skills += [SkillInfo(name, about) for name, about in found if name not in taken]
         agent = next((item for item in await asyncio.to_thread(hermes.agents) if item.name == self.agent), None)
         self._catalog = Catalog(parse_models(self._offered, self._default_model or self._current_model, self._efforts()),
                                 skills, f"Agente {agent.label}" if agent is not None else "")
@@ -794,7 +792,7 @@ def permission(call: dict, auto: bool) -> tuple[str | None, str, dict | None, bo
         ours = name.startswith(PREFIX)
         if ours and args is not None and free(name, args):
             return None, "", None, False
-        told = describe(name, args or {}, full=True) + (f"\n{given}" if given and (args is None or not ours) else "")
+        told = describe(name, args or {}, full=True) + (f"\n{given}" if args is None else "")
         return name, told, args, not ours
     if command:
         # A chave leva o motivo: "Sempre" para um tipo de comando perigoso não libera os outros tipos.

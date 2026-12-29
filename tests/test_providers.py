@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 TMP = tempfile.mkdtemp(prefix="piu-providers-")
 os.environ["PIU_CONFIG"] = os.path.join(TMP, "config.json")  # nunca o config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 
 from piu import launch, mcpservers, providers, shortcuts  # noqa: E402
 from piu.config import Settings, load_settings  # noqa: E402
@@ -1327,6 +1328,7 @@ def test_chat_session() -> None:
     with open(os.environ["PIU_CONFIG"], "w", encoding="utf-8") as fh:
         json.dump({"log_dir": os.path.join(TMP, "logs"), "chat_provider": "ollama", "ollama_host": server.url,
                    "lmstudio_host": "http://127.0.0.1:9", "codex_path": os.path.join(TMP, "nao-existe.exe"),
+                   "hermes_path": os.path.join(TMP, "nao-existe.exe"),
                    "chat_models": {"ollama": "modelo-que-sumiu"}, "chat_efforts": {"ollama": "high"},
                    "skill_dirs": os.path.join(TMP, "skills")}, fh)
     settings = load_settings()
@@ -1503,10 +1505,10 @@ def test_chat_session() -> None:
 
 
 def test_registry() -> None:
-    check("os quatro provedores existem, na ordem do menu", providers.ORDER == ("claude", "codex", "ollama", "lmstudio"))
+    check("os cinco provedores existem, na ordem do menu", providers.ORDER == ("claude", "codex", "hermes", "ollama", "lmstudio"))
     classes = [providers.backend_class(name) for name in providers.ORDER]
     check("cada provedor tem id e nome próprios", [c.id for c in classes] == list(providers.ORDER)
-          and [c.label for c in classes] == ["Claude", "Codex", "Ollama", "LM Studio"])
+          and [c.label for c in classes] == ["Claude", "Codex", "Hermes", "Ollama", "LM Studio"])
     check("provedor desconhecido cai no Claude", providers.create("outro", settings_for(), Host()).id == "claude")
 
 

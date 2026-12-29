@@ -37,6 +37,9 @@ SKILL_LIMIT = 400
 # Conversas que a pessoa teve com o Hermes neste computador. As dos mensageiros (Telegram, WhatsApp…) têm outras
 # pessoas dentro, e as dos agendamentos não são conversa: nenhuma das duas entra na lista.
 OWN_SOURCES = ("local", "cli", "tui", "gui", "desktop", "acp", "webapp")
+WORK = Path(os.path.expanduser("~")) / ".piu"  # as pastas em que as conversas do Piu com o Hermes trabalham
+CHAT_FOLDER, TASK_FOLDER = "hermes", "hermes-tarefas"
+_VARIABLE = re.compile(r"\$\{(\w+)\}")
 _CONTEXT = re.compile(r"\s*<contexto-do-mascote>.*?</contexto-do-mascote>", re.S)
 
 
@@ -230,6 +233,28 @@ def mcp_servers(agent: str = "") -> dict[str, dict]:
     return found
 
 
+def fill(entry: dict, agent: str = "") -> dict:
+    """A mesma entrada com cada ``${NOME}`` trocado pelo valor, como o Hermes faz ao abrir o servidor: a variável vem
+    do ambiente ou do ``.env`` do agente. Só é chamada para um servidor que o usuário ligou no Piu."""
+    values: dict[str, str] = {}
+    try:
+        for line in (home(agent) / ".env").read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            key, eq, value = line.strip().removeprefix("export ").partition("=")
+            if eq and not key.startswith("#"):
+                values[key.strip()] = value.strip().strip("'\"")
+    except OSError:
+        pass
+
+    def full(value):
+        if isinstance(value, str):
+            return _VARIABLE.sub(lambda found: os.environ.get(found[1]) or values.get(found[1]) or found[0], value)
+        if isinstance(value, dict):
+            return {key: full(each) for key, each in value.items()}
+        return [full(each) for each in value] if isinstance(value, list) else value
+
+    return full(entry)
+
+
 # ----------------------------------------------------------------- conversas ----
 def _open(agent: str) -> sqlite3.Connection | None:
     path = home(agent) / "state.db"
@@ -269,14 +294,17 @@ def _plain(content) -> str:
 
 
 def conversations(limit: int = 30) -> list[dict]:
-    """As conversas que a pessoa teve com o Hermes neste computador, da mais recente para a mais antiga."""
+    """As conversas que a pessoa teve com o Hermes neste computador, da mais recente para a mais antiga. As feitas pelo
+    Piu ficam de fora: já estão entre as do mascote."""
+    own = [str(WORK / name) for name in (CHAT_FOLDER, TASK_FOLDER)]
     marks = ",".join("?" * len(OWN_SOURCES))
     found = []
     for agent in agents():
         rows = _query(agent.name, f"""
             SELECT id, title, cwd, COALESCE(last_activity_at, started_at) AS updated FROM sessions
             WHERE source IN ({marks}) AND message_count > 0 AND COALESCE(archived, 0) = 0 AND COALESCE(hidden, 0) = 0
-            ORDER BY updated DESC LIMIT ?""", (*OWN_SOURCES, limit))
+              AND LOWER(COALESCE(cwd, '')) NOT IN (LOWER(?), LOWER(?))
+            ORDER BY updated DESC LIMIT ?""", (*OWN_SOURCES, *own, limit))
         for row in rows:
             title = " ".join(_plain(row["title"]).split())
             found.append({

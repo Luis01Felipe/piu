@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 from . import screen as screen_mod  # noqa: E402
 from . import __version__, attachments, errors, memory, shortcuts, stt, system, talk, ui, updater, win32_input  # noqa: E402
-from . import accounts, desks, hermes, mcpservers, plugin, registration, tasks, uia, wake  # noqa: E402
+from . import accounts, desks, hermes, hermes_plugin, mcpservers, plugin, registration, tasks, uia, wake  # noqa: E402
 from .annotate import AnnotationOverlay, build_message, plain_capture  # noqa: E402
 from .camera import Camera, list_cameras  # noqa: E402
 from .chats import ChatStore, day_group, when  # noqa: E402
@@ -749,6 +749,7 @@ class Popover(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.k = scale
         self.rows: list[ClickFrame] = []
+        self._wrapped: list[QLabel] = []  # títulos e textos que quebram em mais de uma linha
         self.choices: list[Button] = []  # os botões de uma pergunta de sim ou não
         self.back: ClickFrame | None = None
         self.field: QLineEdit | None = None
@@ -796,6 +797,8 @@ class Popover(QWidget):
         label.setWordWrap(strong)
         label.setContentsMargins(self.S(9), self.S(7), self.S(9), self.S(4))
         self.box.addWidget(label)
+        if strong:
+            self._wrapped.append(label)
 
     def header(self, text: str, back) -> None:
         """Topo de uma lista aberta a partir de outra: o clique volta para a anterior."""
@@ -894,14 +897,15 @@ class Popover(QWidget):
         label.setSizePolicy(policy)
         label.setContentsMargins(self.S(9), 0, self.S(9), self.S(7))
         self.box.addWidget(label)
+        self._wrapped.append(label)
 
-    def choose(self, keep: str, close: str, run) -> None:
+    def choose(self, keep: str, close: str, run, kind: str = "danger") -> None:
         """Os dois botões de uma pergunta: o seguro primeiro, e o que apaga ou fecha em vermelho."""
         S = self.S
         line = QHBoxLayout()
         line.setContentsMargins(S(7), S(4), S(7), S(6))
         line.setSpacing(S(7))
-        for text, name, slot in ((keep, "ghost", None), (close, "danger", run)):
+        for text, name, slot in ((keep, "ghost", None), (close, kind, run)):
             button = Button(text, name)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda _checked=False, slot=slot: (self.close(), slot and slot()))
@@ -1053,6 +1057,9 @@ class Popover(QWidget):
             label.ensurePolished()
         self.box.invalidate()
         width = max(self._min_width, self.box.sizeHint().width())
+        edges = self.box.contentsMargins()
+        for label in self._wrapped:  # o Qt reserva uma linha a mais para eles, e o que vem embaixo sairia cortado
+            label.setMinimumHeight(label.heightForWidth(width - edges.left() - edges.right()))
         tall = self.box.totalHeightForWidth(width) if self.box.hasHeightForWidth() else self.box.sizeHint().height()
         height = min(tall, area.height() - self.S(16))
         if height < tall:
@@ -2809,13 +2816,22 @@ class Companion(QWidget):
             return menu
         if page == "ai":
             menu.header("O que a IA pode usar", home)
-            menu.row("Usar skills", lambda value: self._set_chat_option("chat_skills", value), "spark", checked=s.chat_skills)
+            if self.chat.provider == "hermes":
+                on = hermes_plugin.status(self.chat.agent).enabled
+                menu.row("Configurar o Hermes", self._open_login, "name", sub="Modelo, ferramentas e mensageiros, num terminal")
+                menu.row("Painel do Hermes", self._open_hermes_panel, "globe",
+                         sub="Abre no navegador e liga o serviço dele")
+                menu.row("Levar o Piu ao Hermes", self._ask_hermes_plugin, "plug",
+                         sub="Para usar no terminal e no app dele", checked=on, keep_open=False)
+            else:
+                menu.row("Usar skills", lambda value: self._set_chat_option("chat_skills", value), "spark",
+                         checked=s.chat_skills)
             if self.chat.provider == "claude":
                 menu.row("MCPs da conta do Claude", lambda value: self._set_chat_option("chat_user_mcps", value), "plug",
                          sub="Mais ferramentas, mais uso do plano", checked=s.chat_user_mcps)
                 menu.row("Navegador do Chrome", lambda value: self._set_chat_option("chat_browser", value), "globe",
                          sub="Pela extensão Claude in Chrome", checked=s.chat_browser)
-            else:
+            elif self.chat.provider != "hermes":  # o Hermes usa os MCPs que tem na configuração dele
                 menu.row("MCPs dos modelos locais", self.show_mcps, "plug", sub="Ollama e LM Studio", opens=True)
             menu.row("Trabalhar sem o meu mouse", self._set_quiet, "cursor",
                      sub="A IA age nas janelas sem interromper você", checked=s.quiet_first)
@@ -2937,12 +2953,13 @@ class Companion(QWidget):
         if full:
             self.viewer.fill(True)
 
-    def _confirm(self, button: QWidget, title: str, why: str, keep: str, close: str, run, above: bool = True) -> None:
+    def _confirm(self, button: QWidget, title: str, why: str, keep: str, close: str, run, above: bool = True,
+                 kind: str = "danger") -> None:
         """Pergunta antes de apagar ou de fechar o que a IA está usando. Clicar fora ou apertar Esc deixa como está."""
         menu = Popover(button.window(), self.k, self.S(276))
         menu.title(title, strong=True)
         menu.note(why)
-        menu.choose(keep, close, run)
+        menu.choose(keep, close, run, kind)
         self._asking = menu
         self._open_popover(menu, button, above=above, align_right=True)
 
@@ -3531,7 +3548,7 @@ class Companion(QWidget):
         skills = self.chat.skills()
         if not skills:
             menu.row("Nenhuma skill encontrada", lambda: None, enabled=False,
-                     sub="Ligue “Usar skills” em Ajustes" if not self.settings.chat_skills else
+                     sub="Ligue “Usar skills” em Ajustes" if not self.settings.chat_skills and self.chat.provider != "hermes" else
                      f"O {self.chat.label} não tem skills instaladas")
             return menu
         if len(skills) > 8:
@@ -4048,19 +4065,53 @@ class Companion(QWidget):
         """Abre um terminal no login do Claude Code, ou na configuração do Hermes. É o único jeito: os dois pedem a
         conta do usuário."""
         if self.chat.provider == "hermes":
-            cli, args, by_hand = hermes.find(self.settings), ["setup"], "hermes setup"
-            if self.chat.agent:
-                args, by_hand = ["-p", self.chat.agent, "setup"], f"hermes -p {self.chat.agent} setup"
-            missing, said = "o Hermes Agent", "Abri a configuração do Hermes num terminal. Quando terminar, envie a mensagem de novo."
+            self._open_hermes("setup", "Abri a configuração do Hermes num terminal. Quando terminar, envie a mensagem de novo.")
         else:
-            cli, args, by_hand = claude_cli(), ["auth", "login"], LOGIN_COMMAND
-            missing, said = "o Claude Code", "Abri o login num terminal. Depois de entrar, envie a mensagem de novo."
+            self._open_terminal(claude_cli(), ["auth", "login"], LOGIN_COMMAND, "o Claude Code",
+                                "Abri o login num terminal. Depois de entrar, envie a mensagem de novo.")
+
+    def _open_hermes(self, what: str, said: str) -> None:
+        agent = ["-p", self.chat.agent] if self.chat.agent else []
+        self._open_terminal(hermes.find(self.settings), [*agent, what], " ".join(["hermes", *agent, what]),
+                            "o Hermes Agent", said, hermes.environment())
+
+    def _open_hermes_panel(self) -> None:
+        """O painel do próprio Hermes: skills, MCPs, memória, agendamentos e mensageiros."""
+        self._open_hermes("webapp", "Pedi o painel do Hermes. Na primeira vez ele leva alguns minutos para abrir no navegador.")
+
+    def _ask_hermes_plugin(self, on: bool) -> None:
+        if not on:
+            self._set_hermes_plugin(False)
+            return
+        self._confirm(self.btn_menu, "Levar o Piu ao Hermes?",
+                      "O Hermes ganha as ferramentas e as skills do Piu no terminal, no app e nos mensageiros ligados a ele. "
+                      "Quem fala com ele por mensagem poderá pedir ações neste computador. Ele pergunta antes de cada uma.",
+                      "Agora não", "Levar", lambda: self._set_hermes_plugin(True), above=False, kind="primary")
+
+    def _set_hermes_plugin(self, on: bool) -> None:
+        """Instala ou tira o plugin. O comando do Hermes demora, então roda fora da thread da janela."""
+        agent = self.chat.agent
+
+        def work() -> None:
+            try:
+                (hermes_plugin.install if on else hermes_plugin.uninstall)(self.settings, agent)
+            except (hermes_plugin.PluginError, OSError) as exc:
+                self.notice.emit(f"Não consegui {'levar o Piu ao Hermes' if on else 'tirar o Piu do Hermes'}. {exc}")
+                return
+            self.notice.emit("O Piu já está no Hermes. Vale nas próximas conversas do terminal e do app dele." if on else
+                             "Tirei o Piu do Hermes. O chat com ele por aqui continua igual.")
+
+        self._tell("Levando o Piu ao Hermes…" if on else "Tirando o Piu do Hermes…")
+        threading.Thread(target=work, name="hermes-plugin", daemon=True).start()
+
+    def _open_terminal(self, cli: str | None, args: list[str], by_hand: str, missing: str, said: str,
+                       env: dict[str, str] | None = None) -> None:
         if cli is None:
             self._note(f"Não achei {missing} neste computador. Instale-o e rode `{by_hand}` num terminal.")
             return
         try:
             subprocess.Popen(["cmd.exe", "/k", cli, *args], creationflags=subprocess.CREATE_NEW_CONSOLE,
-                             cwd=os.path.expanduser("~"))
+                             cwd=os.path.expanduser("~"), env=env)
         except OSError as exc:
             self._note(f"Não consegui abrir o terminal ({exc}). Rode `{by_hand}` num terminal.")
             return
@@ -4746,6 +4797,9 @@ class Companion(QWidget):
                 {"label": "E-mail dos códigos", "value": accounts.MAILS[now][0], "stay": True,
                  "run": lambda: self._set_accounts("accounts_mail", mails[(mails.index(now) + 1) % len(mails)])},
             ]
+        if page == "hermes":
+            return "Levar o Piu ao Hermes? Vale também nos mensageiros dele", [
+                {"label": "Agora não", "run": lambda: None}, {"label": "Levar", "run": lambda: self._set_hermes_plugin(True)}]
         if page == "quit":
             return "Fechar o mascote e as telas dele?", [{"label": "Manter aberto", "run": lambda: None},
                                                          {"label": "Fechar mesmo assim", "run": self.quit}]
@@ -4769,13 +4823,22 @@ class Companion(QWidget):
                 {"label": "Mostrar a câmera", "value": on_off(self.engine.show_preview), "stay": True,
                  "run": lambda: self._set_preview(not self.engine.show_preview)},
                 {"label": "Tamanho da interface", "go": "scale", "value": f"{round(s.mascot_scale * 100)}%"},
-                {"label": "Usar skills", "value": on_off(s.chat_skills), "stay": True,
-                 "run": lambda: self._set_chat_option("chat_skills", not s.chat_skills)},
             ]
+            if chat.provider == "hermes":
+                on = hermes_plugin.status(chat.agent).enabled
+                items += [
+                    {"label": "Configurar o Hermes", "run": self._open_login},
+                    {"label": "Painel do Hermes", "run": self._open_hermes_panel},
+                    {"label": "Levar o Piu ao Hermes", "value": on_off(on),
+                     **({"run": lambda: self._set_hermes_plugin(False)} if on else {"go": "hermes"})},
+                ]
+            else:
+                items.append({"label": "Usar skills", "value": on_off(s.chat_skills), "stay": True,
+                              "run": lambda: self._set_chat_option("chat_skills", not s.chat_skills)})
             if chat.provider == "claude":
                 items.append({"label": "MCPs da conta do Claude", "value": on_off(s.chat_user_mcps), "stay": True,
                               "run": lambda: self._set_chat_option("chat_user_mcps", not s.chat_user_mcps)})
-            else:
+            elif chat.provider != "hermes":
                 found = self.mcp_page.servers()
                 on = sum(mcpservers.is_enabled(s, server) for server in found)
                 items.append({"label": "MCPs dos modelos locais", "go": "mcps", "value": f"{on} de {len(found)}"})
@@ -6016,6 +6079,10 @@ class Companion(QWidget):
     def _ensure_plugin(self) -> None:
         """Quem já usa o Piu no Claude recebe as skills junto, uma vez por versão. Roda fora da thread da janela:
         o Claude Code leva alguns segundos para responder."""
+        try:
+            hermes_plugin.ensure(self.settings)
+        except Exception as exc:  # noqa: BLE001 - o Hermes segue com a cópia anterior do plugin
+            print(f"[piu] não atualizei o plugin do Hermes: {exc}", file=sys.stderr)
         try:
             said = plugin.ensure(self.settings.log_dir)
         except Exception as exc:  # noqa: BLE001 - sem o plugin, o mascote e as ferramentas seguem iguais

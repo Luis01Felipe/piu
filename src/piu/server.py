@@ -1118,7 +1118,7 @@ def control_status() -> str:
     return "\n".join(lines)
 
 
-ChatSource = Literal["todas", "mascote", "claude"]
+ChatSource = Literal["todas", "mascote", "claude", "hermes"]
 CHATS_OFF = "O acesso às outras conversas está desligado neste computador (chat_history em config.json)."
 
 
@@ -1287,7 +1287,8 @@ def task_delete(name: Annotated[str, Field(description="O nome da tarefa.")]) ->
 @tool(title="Listar conversas", read_only=True)
 def chats_list(
     source: Annotated[ChatSource, Field(description="mascote = conversas do chat do mascote; claude = sessões "
-                                                    "do Claude Code, inclusive as do app do Claude.")] = "todas",
+                                                    "do Claude Code, inclusive as do app do Claude; hermes = conversas "
+                                                    "com o Hermes Agent.")] = "todas",
     query: Annotated[str, Field(description="Filtra pelo título ou pela pasta do projeto.")] = "",
     limit: Annotated[int, Field(ge=1, le=40)] = 12,
 ) -> str:
@@ -1301,7 +1302,7 @@ def chats_list(
 
 @tool(title="Ler conversa", read_only=True)
 def chats_read(
-    chat: Annotated[str, Field(description='O id que veio de chats_list: "mascote:…" ou "claude:…".')],
+    chat: Annotated[str, Field(description='O id que veio de chats_list: "mascote:…", "claude:…" ou "hermes:…".')],
     last: Annotated[int, Field(ge=1, le=40, description="Quantas mensagens trazer, a partir do fim.")] = 12,
     query: Annotated[str, Field(description="Traz só as mensagens que contêm este termo.")] = "",
 ) -> str:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -23,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 TMP = tempfile.mkdtemp(prefix="piu-mascot-")
 os.environ["PIU_CONFIG"] = os.path.join(TMP, "config.json")  # o teste não toca no config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 with open(os.environ["PIU_CONFIG"], "w", encoding="utf-8") as _fh:
     json.dump({"log_dir": TMP}, _fh)
 
@@ -93,12 +95,17 @@ class FakeChat(QObject):
             [ModelInfo("qwen3:8b", "qwen3:8b", "8.2B · Q4_K_M", ["off", "on"], default_effort="on", is_default=True),
              ModelInfo("gemma3:4b", "gemma3:4b", "4.3B · sem ferramentas", tools=False)],
             [SkillInfo("compact", "Resume a conversa até aqui", "", "command")], "nesta máquina"),
+        "hermes": Catalog(
+            [ModelInfo("nous:modelo-um", "modelo-um", "", ["none", "low", "medium", "high", "ultra"], is_default=True)],
+            [SkillInfo("compact", "Resume a conversa até aqui", "", "command"), SkillInfo("receita", "Monta uma receita")],
+            "Agente Padrão"),
     }
 
     def __init__(self) -> None:
         super().__init__()
         self.busy = False
         self.provider = "claude"
+        self.agent = ""  # o agente do Hermes
         self.models = {"claude": "", "ollama": ""}
         self.effort_by = {"claude": "", "ollama": ""}
         self.refreshed = 0
@@ -157,7 +164,8 @@ class FakeChat(QObject):
     # ------------------------------------------- IA, modelo e inteligência
     @property
     def label(self) -> str:
-        return {"claude": "Claude", "codex": "Codex", "ollama": "Ollama", "lmstudio": "LM Studio"}[self.provider]
+        return {"claude": "Claude", "codex": "Codex", "ollama": "Ollama", "lmstudio": "LM Studio",
+                "hermes": "Hermes"}[self.provider]
 
     @property
     def model(self) -> str:
@@ -170,6 +178,7 @@ class FakeChat(QObject):
     def provider_list(self) -> list:
         return [ProviderStatus("claude", "Claude", True),
                 ProviderStatus("codex", "Codex", False, "Instale o Codex CLI (npm i -g @openai/codex)."),
+                ProviderStatus("hermes", "Hermes", True),
                 ProviderStatus("ollama", "Ollama", True),
                 ProviderStatus("lmstudio", "LM Studio", False, "O servidor local está desligado.")]
 
@@ -186,6 +195,11 @@ class FakeChat(QObject):
 
     def skills(self) -> list:
         return list(self.catalog().skills)
+
+    def set_agent(self, name: str) -> bool:
+        self.agent = "" if name == "default" else name
+        self.catalog_changed.emit()
+        return True
 
     def set_provider(self, provider: str) -> bool:
         if self.busy or provider == self.provider:
@@ -487,7 +501,7 @@ def main() -> None:
     labels = popup.labels()
     rows = {row.text: row for row in popup.rows}
     check("a linha IA lista as IAs e o Procurar de novo",
-          labels == ["Claude", "Codex", "Ollama", "LM Studio", "Procurar de novo"], str(labels))
+          labels == ["Claude", "Codex", "Hermes", "Ollama", "LM Studio", "Procurar de novo"], str(labels))
     check("IA que a máquina não tem fica desligada e diz o motivo",
           rows["Codex"].property("off") == "true" and "npm" in rows["Codex"].search
           and rows["Ollama"].property("off") == "false")
@@ -2293,7 +2307,87 @@ def main() -> None:
     check("quando a mensagem era só um anexo, o aviso não promete o texto de volta no campo",
           "voltou para o campo" not in window.chat_data["messages"][-1]["text"] and not window.input.toPlainText())
     window._login_needed = False
-    companion_module.subprocess.Popen, companion_module.claude_cli = real_popen, real_cli
+    companion_module.claude_cli = real_cli
+
+    # ---- Hermes Agent: agentes, configuração, painel e o Piu dentro dele, pelo menu e pela mão
+    module, plug = companion_module.hermes, companion_module.hermes_plugin
+    home = module.root()
+    check("o teste não usa a pasta de verdade do Hermes", str(home).startswith(TMP), str(home))
+    opened.clear()
+    chat.set_provider("hermes")
+    chat.reset()
+    check("com um agente só, o menu não fala em agente", "Agente" not in window._model_menu().labels())
+    for name, title in (("pesquisa", "Pesquisa"), ("casa", "Casa")):
+        (home / "profiles" / name).mkdir(parents=True, exist_ok=True)
+        (home / "profiles" / name / "profile.yaml").write_text(f"display_name: {title}\ndescription: Cuida de {name}\n", encoding="utf-8")
+    check("com mais de um, o menu do modelo leva aos agentes", "Agente" in window._model_menu().labels(), str(window._model_menu().labels()))
+    menu = window._model_menu("agent")
+    check("a lista mostra os agentes do Hermes pelo nome que a pessoa deu", menu.labels() == ["Padrão", "Casa", "Pesquisa"], str(menu.labels()))
+    menu.trigger("Pesquisa")
+    pump(0.1)
+    check("escolher um agente troca quem responde", chat.agent == "pesquisa")
+    by_hand = [item["label"] for item in window._menu_items("ai")[1]]
+    check("a mão também chega aos agentes", "Agente" in by_hand
+          and [item["label"] for item in window._menu_items("agent")[1]] == ["Padrão", "Casa", "Pesquisa"], str(by_hand))
+    menu = window._settings_menu("ai")
+    check("os ajustes do Hermes no lugar dos que só valem para as outras IAs", menu.labels() ==
+          ["Configurar o Hermes", "Painel do Hermes", "Levar o Piu ao Hermes", "Trabalhar sem o meu mouse"], str(menu.labels()))
+    by_hand = [item["label"] for item in window._menu_items("settings")[1]]
+    check("e as mesmas opções aparecem para a mão", {"Configurar o Hermes", "Painel do Hermes", "Levar o Piu ao Hermes"} <= set(by_hand)
+          and "Usar skills" not in by_hand and "MCPs dos modelos locais" not in by_hand, str(by_hand))
+    real_find, module.find = module.find, lambda _settings: r"C:\Programas\Hermes\hermes.exe"
+    menu.trigger("Configurar o Hermes")
+    window._settings_menu("ai").trigger("Painel do Hermes")
+    check("configurar e painel abrem num terminal, no agente escolhido", [item[0] for item in opened] == [
+        ["cmd.exe", "/k", r"C:\Programas\Hermes\hermes.exe", "-p", "pesquisa", "setup"],
+        ["cmd.exe", "/k", r"C:\Programas\Hermes\hermes.exe", "-p", "pesquisa", "webapp"]], str(opened))
+    chat.busy = False
+    chat.turn_finished.emit(True, companion_module.LOGIN_NEEDED)
+    pump(0.2)
+    last = window.chat_data["messages"][-1]
+    check("sem conta no Hermes, o cartão leva à configuração dele", last["role"] == "problem" and last["actions"] == ["setup"]
+          and "Claude" not in last["title"] + last["text"], str(last))
+    reopen()
+    check("e a primeira opção da mão também", labels()[0] == "Configurar o Hermes", str(labels()))
+    window.close_gesture_menu()
+    window._login_needed = False
+    ran: list = []
+    real_install, real_uninstall, real_status = plug.install, plug.uninstall, plug.status
+    plug.install = lambda _settings, agent="": ran.append(("install", agent)) or []
+    plug.uninstall = lambda _settings, agent="": ran.append(("uninstall", agent)) or []
+    window._settings_menu("ai").trigger("Levar o Piu ao Hermes")
+    pump(0.1)
+    check("levar o Piu ao Hermes pergunta antes, e conta que vale nos mensageiros", not ran and window._asking is not None
+          and any("mensage" in label.text() for label in window._asking.findChildren(QLabel)))
+    card = window._asking
+    check("e os botões da pergunta aparecem inteiros", card.body.height() <= card.area.height(),
+          f"{card.body.height()} em {card.area.height()}")
+    card.close()
+    pump(0.1)
+    check("fechar a pergunta não instala nada", not ran)
+    title, items = window._menu_items("hermes")
+    check("pela mão, a pergunta também avisa e começa pelo não", "mensageiros" in title and items[0]["label"] == "Agora não", str(items))
+    items[1]["run"]()
+    pump(0.4)
+    check("com o sim, o plugin entra no agente escolhido e o mascote conta", ran == [("install", "pesquisa")]
+          and "já está no Hermes" in window.chat_data["messages"][-1]["text"], f"{ran} {window.chat_data['messages'][-1]}")
+    plug.status = lambda _agent="": plug.Status(True, True, "1")
+    window._settings_menu("ai").trigger("Levar o Piu ao Hermes")
+    pump(0.4)
+    check("ligado, a mesma chave tira o Piu do Hermes sem perguntar", ran[-1] == ("uninstall", "pesquisa"), str(ran))
+
+    def refuse(_settings, _agent=""):
+        raise plug.PluginError("O Hermes recusou.")
+
+    plug.install = refuse
+    window._set_hermes_plugin(True)
+    pump(0.4)
+    check("se o Hermes recusar, o motivo aparece na conversa", "O Hermes recusou." in window.chat_data["messages"][-1]["text"])
+    plug.install, plug.uninstall, plug.status, module.find = real_install, real_uninstall, real_status, real_find
+    shutil.rmtree(home)
+    chat.set_agent("")
+    chat.set_provider("claude")
+    companion_module.subprocess.Popen = real_popen
 
     # ---- atualização automática: conferir, avisar, instalar e contar o resultado
     updater = companion_module.updater

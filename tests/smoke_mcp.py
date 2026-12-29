@@ -127,7 +127,7 @@ async def run(args) -> None:
         json.dump({"mascot_enabled": False}, fh)
     params = StdioServerParameters(
         command=sys.executable, args=["-m", "piu"], cwd=str(ROOT),
-        env={**os.environ, "PIU_CONFIG": cfg},
+        env={**os.environ, "PIU_CONFIG": cfg, "HERMES_HOME": os.path.join(os.path.dirname(cfg), "hermes")},
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:

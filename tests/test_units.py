@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 TMP = tempfile.mkdtemp(prefix="piu-units-")
 os.environ["PIU_CONFIG"] = os.path.join(TMP, "config.json")  # nunca o config.json real
+os.environ["HERMES_HOME"] = os.path.join(os.path.dirname(os.environ["PIU_CONFIG"]), "hermes")  # nem o Hermes da pessoa
 
 import numpy as np  # noqa: E402
 
