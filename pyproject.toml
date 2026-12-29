@@ -18,6 +18,7 @@ dependencies = [
     "mss>=9",
     "pillow>=10",
     "psutil>=5.9",
+    "pyyaml>=6",  # a configuração, os agentes e as skills do Hermes
     "pywin32>=306; sys_platform == 'win32'",
     "PySide6-Essentials>=6.7",
     "claude-agent-sdk>=0.2.202",  # a partir desta, o Claude Code embutido conhece o Opus 5.6 e o Sonnet 5.6

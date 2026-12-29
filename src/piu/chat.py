@@ -1,8 +1,8 @@
 """Chat do mascote: uma conversa própria com a IA escolhida pelo usuário.
 
 O ``ChatSession`` é a ponte entre a interface (Qt) e o provedor de IA em uso: Claude, pelo
-Claude Code; Codex, pelo Codex CLI; ou um modelo local, pelo Ollama ou pelo LM Studio. Todos
-recebem as ferramentas deste projeto (tela, mouse, teclado, janelas, voz, gestos), o terminal
+Claude Code; Codex, pelo Codex CLI; Hermes, pelo Hermes Agent; ou um modelo local, pelo Ollama
+ou pelo LM Studio. Todos recebem as ferramentas deste projeto (tela, mouse, teclado, janelas, voz, gestos), o terminal
 e os arquivos. Ler é livre; o que altera o computador pede aprovação do usuário antes de rodar.
 
 Os modelos e os níveis de inteligência mostrados vêm do próprio provedor, que responde com o
@@ -87,7 +87,7 @@ class ChatSession(QObject):
 
     @property
     def label(self) -> str:
-        """Nome do provedor em uso: Claude, Codex, Ollama ou LM Studio."""
+        """Nome do provedor em uso: Claude, Codex, Hermes, Ollama ou LM Studio."""
         return providers.LABELS[self.provider]
 
     @property
@@ -99,6 +99,11 @@ class ChatSession(QObject):
     def effort(self) -> str:
         """Nível de inteligência escolhido. Vazio = o padrão do modelo."""
         return self._efforts.get(self.provider, "")
+
+    @property
+    def agent(self) -> str:
+        """O agente do Hermes que responde nesta conversa. Vazio = o padrão, ou outra IA."""
+        return getattr(self._backend, "agent", "")
 
     def provider_list(self) -> list[ProviderStatus]:
         """Os provedores, com o que esta máquina tem disponível agora."""
@@ -172,6 +177,21 @@ class ChatSession(QObject):
             return False
         self._switch(provider)
         asyncio.run_coroutine_threadsafe(self._reset(None), self._loop)
+        self.refresh()
+        return True
+
+    def set_agent(self, agent: str) -> bool:
+        """Troca o agente do Hermes. Cada um tem as suas contas e a sua memória: a conversa e o modelo recomeçam."""
+        if self._busy or self.provider != "hermes" or agent == self.agent:
+            return False
+        self.settings.hermes_agent = agent
+        self._models["hermes"] = self._efforts["hermes"] = ""
+        self._catalogs.pop("hermes", None)
+        try:
+            save_settings({"hermes_agent": agent})
+        except (OSError, ValueError) as exc:
+            print(f"[mascote] não gravei o agente do Hermes: {exc}", file=sys.stderr)
+        self._switch("hermes")
         self.refresh()
         return True
 
@@ -280,6 +300,14 @@ class ChatSession(QObject):
             self._pending.pop(request_id, None)
             self.permission_closed.emit(request_id)
             return False
+
+    def approve_now(self, tool: str, summary: str, args: dict | None = None) -> bool:
+        """O mesmo ``approve`` para quem está noutra thread: o servidor do Piu, quando é ele que pergunta."""
+        return bool(asyncio.run_coroutine_threadsafe(self.approve(tool, summary, args), self._loop).result())
+
+    def tools_ready(self) -> None:
+        """As ferramentas do Piu chegaram à IA."""
+        self._loop.call_soon_threadsafe(self._backend.tools_ready)
 
     async def ask(self, questions: list[dict]) -> dict[str, str] | None:
         if not questions:
@@ -483,10 +511,13 @@ class ChatSession(QObject):
 
     async def _reset(self, resume: str | None = None) -> None:
         self._always.clear()
+        backend, agent = self._backend, self.agent
         try:
-            await self._backend.reset(resume)
+            await backend.reset(resume)
         except Exception as exc:
             print(f"[mascote] ao reiniciar a conversa: {exc}", file=sys.stderr)
+        if backend is self._backend and self.agent != agent:  # a conversa guardada era de outro agente do Hermes
+            await self._refresh()
 
     @staticmethod
     async def _dispose(backend) -> None:

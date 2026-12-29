@@ -1,7 +1,7 @@
 """Provedores de IA do chat do mascote.
 
-Cada provedor liga o chat a um sistema: Claude (Claude Code), Codex (Codex CLI), Ollama e
-LM Studio. O ``ChatSession`` escolhe um deles e a interface mostra os modelos que ele oferece.
+Cada provedor liga o chat a um sistema: Claude (Claude Code), Codex (Codex CLI), Hermes (Hermes Agent),
+Ollama e LM Studio. O ``ChatSession`` escolhe um deles e a interface mostra os modelos que ele oferece.
 """
 
 from __future__ import annotations
@@ -9,8 +9,8 @@ from __future__ import annotations
 from ..config import Settings
 from .base import Backend, Catalog, Host, ModelInfo, ProviderStatus, SkillInfo
 
-ORDER = ("claude", "codex", "ollama", "lmstudio")
-LABELS = {"claude": "Claude", "codex": "Codex", "ollama": "Ollama", "lmstudio": "LM Studio"}
+ORDER = ("claude", "codex", "hermes", "ollama", "lmstudio")
+LABELS = {"claude": "Claude", "codex": "Codex", "hermes": "Hermes", "ollama": "Ollama", "lmstudio": "LM Studio"}
 
 __all__ = ["ORDER", "LABELS", "Backend", "Catalog", "Host", "ModelInfo", "ProviderStatus", "SkillInfo",
            "backend_class", "create", "statuses"]
@@ -22,6 +22,10 @@ def backend_class(provider: str) -> type[Backend]:
         from .codex import CodexBackend
 
         return CodexBackend
+    if provider == "hermes":
+        from .hermes import HermesBackend
+
+        return HermesBackend
     if provider == "ollama":
         from .local import OllamaBackend
 

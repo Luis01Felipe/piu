@@ -13,9 +13,9 @@ import re
 from dataclasses import dataclass, field
 
 # Ações que o cartão oferece. A interface sabe o que cada uma faz.
-RETRY, LOGIN, CONTINUE, COMPACT, NEW, MODEL, MIC, UPDATE = (
-    "retry", "login", "continue", "compact", "new", "model", "mic", "update")
-LABELS = {RETRY: "Tentar de novo", LOGIN: "Entrar de novo", CONTINUE: "Continuar", COMPACT: "Compactar",
+RETRY, LOGIN, SETUP, CONTINUE, COMPACT, NEW, MODEL, MIC, UPDATE = (
+    "retry", "login", "setup", "continue", "compact", "new", "model", "mic", "update")
+LABELS = {RETRY: "Tentar de novo", LOGIN: "Entrar de novo", SETUP: "Configurar o Hermes", CONTINUE: "Continuar", COMPACT: "Compactar",
           NEW: "Nova conversa", MODEL: "Trocar de modelo", MIC: "Abrir os ajustes do microfone",
           UPDATE: "Tentar de novo"}
 
@@ -101,6 +101,9 @@ def explain(raw: str, who: str = "a IA") -> Problem:
         return Problem("missing", "O Claude Code não está instalado",
                        "O chat do Claude precisa do Claude Code neste computador. Instale-o ou troque de IA.",
                        [MODEL], "asking", detail)
+    if has("hermes agent não está instalado"):
+        return Problem("missing", "O Hermes Agent não está instalado",
+                       "Instale-o pelo site hermesagent.com, ou troque de IA.", [MODEL], "asking", detail)
     if has("credit balance", "billing", "insufficient_quota", "payment required") or status == 402:
         return Problem("billing", "A conta está sem crédito",
                        "Confira o plano ou o pagamento na conta da IA. Enquanto isso, dá para trocar de IA.",

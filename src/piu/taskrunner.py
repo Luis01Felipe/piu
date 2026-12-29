@@ -119,6 +119,11 @@ class TaskRunner(QObject):
         self._timer.setInterval(self.TICK)
         self._timer.timeout.connect(self.tick)
 
+    @property
+    def session(self) -> ChatSession | None:
+        """A conversa da execução de agora."""
+        return self._session
+
     # ---------------------------------------------------------------- relógio
     def start(self) -> None:
         self._ready = time.monotonic() + self.SETTLE
@@ -243,6 +248,8 @@ class TaskRunner(QObject):
         elif error or not text:
             state = "error"
             problem = ("Parei no limite de passos." if detail == STEP_LIMIT else
+                       "O Hermes ainda não tem uma conta de IA. Configure-o pelo chat."
+                       if detail == LOGIN_NEEDED and session.provider == "hermes" else
                        "O login da IA venceu. Entre de novo pelo chat." if detail == LOGIN_NEEDED else
                        f"{trouble.title}. {trouble.body}" if trouble else "A IA terminou sem dizer o resultado.")
             text = f"{problem}\n\n{text}".strip()

@@ -14,11 +14,11 @@ from typing import Annotated, Literal, Optional
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ImageContent, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import (
-    __version__, control, desks, finder, guides, hands, history, memory, places, quiet, screen, system, tasks, uia,
+    __version__, control, desks, finder, gate, guides, hands, history, memory, places, quiet, screen, system, tasks, uia,
     updater, win32_input,
 )
 from . import steps as steps_mod
@@ -94,7 +94,27 @@ usuário.
 
 class _Server(MCPServer):
     async def call_tool(self, name, arguments, context=None):
-        return await super().call_tool(name, forgive(name, arguments, self._tool_input_schema(name)), context)
+        arguments = forgive(name, arguments, self._tool_input_schema(name))
+        work = functools.partial(super().call_tool, name, arguments, context)
+        if not gate.ON:
+            return await work()
+        try:
+            result = await (GATE.result(arguments.get("number", "")) if name == "wait_result" else
+                            GATE.run(name, arguments, work))
+        except (gate.Refused, ToolError) as exc:
+            # Como texto, e não como erro: o Hermes para de usar por um minuto o servidor que devolve três erros
+            # seguidos, e um "não" do usuário ou um botão que não apareceu não são defeito dele.
+            result = f"Não deu certo: {exc}"
+        return CallToolResult(content=[TextContent(type="text", text=result)]) if isinstance(result, str) else result
+
+    async def list_tools(self, *args, **kwargs):
+        found = await super().list_tools(*args, **kwargs)
+        if gate.ON:
+            GATE.listed()
+        return found
+
+
+GATE = gate.Gate(lambda: rt().settings.log_dir)
 
 
 mcp = _Server("piu", title="Piu (controle do PC)", instructions=INSTRUCTIONS, version=__version__)
@@ -1371,6 +1391,15 @@ def _add_guides() -> None:
                 description=item.description if path == item.path else None, mime_type="text/markdown",
                 fn=functools.partial(path.read_text, encoding="utf-8")))
 
+
+if gate.ON:
+    # O Hermes desiste de uma ferramenta em 30 segundos: a que passa disso é buscada por aqui.
+    @tool(title="Buscar o resultado", read_only=True)
+    def wait_result(number: Annotated[str, Field(description="O número que a ferramenta devolveu.")]) -> str:
+        """Espera uma ação do Piu que ainda não terminou e devolve o resultado dela.
+
+        Use quando uma ferramenta responder "Ainda em andamento". Se voltar a mesma resposta, chame de novo."""
+        raise ToolError(f"Quem responde é _Server.call_tool ({number}).")  # aqui fica só a descrição para a IA
 
 _add_guides()
 if ON_TASK:
