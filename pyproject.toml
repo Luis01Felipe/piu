@@ -1,7 +1,7 @@
 [project]
 name = "piu"
-version = "1.18.0"
-description = "Piu: copiloto de mesa com Claude, Codex ou modelos locais: mascote com chat, voz e gestos, e um servidor MCP com tela, mouse, teclado, processos e câmera."
+version = "1.19.0"
+description = "Piu: copiloto de mesa com Claude, Codex, Hermes Agent ou modelos locais: mascote com chat, voz e gestos, e um servidor MCP com tela, mouse, teclado, processos e câmera."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

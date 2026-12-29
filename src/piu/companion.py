@@ -1808,8 +1808,8 @@ class CommandsPage(Scroll):
             self.column.addWidget(head)
             for key, what in pairs:
                 self.column.addWidget(self._row(key, what, width))
-        end = plain("A voz é transcrita neste computador (Whisper), e o áudio não sai dele. O chat usa o seu login do Claude Code e é "
-                    "separado do app. As conversas ficam guardadas só neste computador, em logs/chats.", "hint")
+        end = plain("A voz é transcrita neste computador (Whisper), e o áudio não sai dele. O chat usa o login da IA que você escolheu e "
+                    "é separado do app dela. As conversas ficam guardadas só neste computador, em logs/chats.", "hint")
         end.setWordWrap(True)
         end.setContentsMargins(0, S(18), 0, S(6))
         self.column.addWidget(end)
