@@ -1377,7 +1377,8 @@ def guide(topic: Annotated[str, Field(description="Nome do guia. Vazio = a lista
 NOT_ON_TASK = (
     "mouse_move", "mouse_click", "mouse_drag", "mouse_scroll", "type_text", "press_keys", "window_focus", "window_action",
     "app_launch", "clipboard_set", "process_kill", "camera_snapshot", "gestures_start", "gestures_stop", "gestures_status",
-    "gestures_wait", "gesture_ask", "memory_save", "memory_forget", "task_save", "task_run", "task_delete")
+    "gestures_wait", "gesture_ask", "memory_save", "memory_forget", "task_save", "task_run", "task_delete",
+    *(("ask_user",) if gate.ON else ()))
 
 
 def _add_guides() -> None:
@@ -1401,6 +1402,21 @@ if gate.ON:
 
         Use quando uma ferramenta responder "Ainda em andamento". Se voltar a mesma resposta, chame de novo."""
         raise ToolError(f"Quem responde é _Server.call_tool ({number}).")  # aqui fica só a descrição para a IA
+
+    @tool(title="Perguntar ao usuário", read_only=True)
+    def ask_user(
+        question: Annotated[str, Field(description="A pergunta, em uma frase.")],
+        options: Annotated[list[str], Field(description="De duas a quatro opções curtas e diferentes.")],
+        several: Annotated[bool, Field(description="O usuário pode marcar mais de uma?")] = False,
+    ) -> str:
+        """Pergunta algo com opções ao usuário, num cartão do mascote, e devolve a escolha dele.
+
+        Ele responde com um clique, mostrando os dedos ou ditando outra resposta. Use quando a escolha é dele. Não
+        pergunte o que você pode decidir sozinho."""
+        try:
+            return GATE.ask(question, options, several)
+        except gate.Refused as exc:
+            raise ToolError(str(exc)) from exc
 
 _add_guides()
 if ON_TASK:

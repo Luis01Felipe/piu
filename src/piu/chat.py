@@ -305,6 +305,10 @@ class ChatSession(QObject):
         """O mesmo ``approve`` para quem está noutra thread: o servidor do Piu, quando é ele que pergunta."""
         return bool(asyncio.run_coroutine_threadsafe(self.approve(tool, summary, args), self._loop).result())
 
+    def ask_now(self, questions: list[dict]) -> dict[str, str] | None:
+        """O mesmo ``ask``, para o servidor do Piu."""
+        return asyncio.run_coroutine_threadsafe(self.ask(questions), self._loop).result()
+
     def tools_ready(self) -> None:
         """As ferramentas do Piu chegaram à IA."""
         self._loop.call_soon_threadsafe(self._backend.tools_ready)

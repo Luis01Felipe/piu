@@ -40,6 +40,7 @@ Você é o Hermes Agent, respondendo pelo Piu:
 com o nome `mcp__editor_piu_<código>__<ferramenta>`. Use o nome completo. Se ela não estiver carregada, `tool_describe` \
 com esse nome mostra os parâmetros, e `tool_call` a chama. Se existir também um grupo `mcp__piu__…`, use só o `editor_piu`: é o desta conversa.
 - Uma ação do Piu que demora devolve um número. Chame `wait_result` com ele até ela terminar. Não repita a ação.
+- Quando o usuário precisa escolher entre opções, use `ask_user`: ele responde com um clique, os dedos ou a voz.
 - Aqui, `WebFetch` é `web_extract`, `WebSearch` é `web_search` e a ferramenta de leitura é `read_file`.
 - Para lembrar algo do computador ou do jeito de trabalhar do usuário, use `memory_save`: vale para qualquer IA do Piu.
 - Para algo que se repete ou que espera um acontecimento, use `task_save`: o Piu roda sozinho e o usuário acompanha. \
@@ -756,7 +757,7 @@ def summarize(title: str, raw=None) -> str:
     name, preview = name.strip(), preview.strip()
     if name.startswith("mcp__"):
         tool = _piu(name)
-        if tool.removeprefix(PREFIX) in ("wait_result", "list_resources", "read_resource", "list_prompts", "get_prompt"):
+        if tool.removeprefix(PREFIX) in ("wait_result", "ask_user", "list_resources", "read_resource", "list_prompts", "get_prompt"):
             return ""
         return describe(tool, raw if isinstance(raw, dict) else {})
     if name.startswith("kanban_"):

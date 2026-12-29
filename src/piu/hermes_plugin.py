@@ -1,9 +1,10 @@
 """O Piu como plugin do Hermes Agent: as ferramentas (servidor MCP) e as skills chegam juntas.
 
 No chat do Piu, o Hermes já recebe tudo isso a cada conversa (``providers/hermes.py``). Este plugin serve para usar o
-Piu a partir do próprio Hermes: no terminal, no app e nos agendamentos dele. Ele só entra se o usuário pedir, porque o
+Piu a partir do próprio Hermes: no terminal e no app dele. Ele só entra se o usuário pedir, porque o
 Hermes também responde por mensageiros (Telegram, WhatsApp…), e com o plugin ligado uma conversa de lá pode pedir para
 mexer neste computador. Por isso o servidor entra como "não confiável": o Hermes pede o sim antes de cada ferramenta.
+Onde não há a quem perguntar (os agendamentos dele e ``hermes chat --oneshot``), ele recusa.
 
 O formato é o portátil do Hermes (``plugin.json``, ``mcp.json`` e ``skills/``). A pasta é gerada aqui, com o caminho do
 Python desta instalação, dentro da pasta de plugins do agente. Quem liga e desliga é o comando do próprio Hermes.

@@ -7,6 +7,9 @@ depois do sim. Sem mascote para perguntar, a resposta é não.
 O Hermes também desiste de uma ferramenta em 30 segundos. O que demora mais (uma sequência longa, um pedido esperando o
 usuário) continua aqui, e a IA busca o resultado com ``wait_result``.
 
+As perguntas com opções passam pelo mesmo canal (``ask``): o Hermes não entrega a ferramenta de perguntas dele a quem
+conversa de fora do terminal, e o cartão do mascote responde com clique, voz ou dedos.
+
 Liga com ``PIU_GATE=1`` no ambiente do servidor, que o ``providers/hermes.py`` põe.
 """
 
@@ -25,6 +28,7 @@ ON = os.environ.get("PIU_GATE") == "1"
 WAIT = 24.0  # segundos de espera em cada chamada, com folga até o limite do Hermes
 KEEP = 20  # quantos resultados não buscados ficam guardados
 DENIED = "O usuário não aprovou esta ação. Não tente de novo nem por outro caminho: pergunte o que ele prefere."
+UNANSWERED = "O usuário não respondeu à pergunta. Não insista: siga com a opção mais segura ou pergunte em texto."
 ALONE = "O mascote do Piu não está aberto, e é nele que o usuário aprova. Não fiz nada."
 
 
@@ -48,6 +52,18 @@ class Gate:
             return bool(self._call(self._log_dir(), "chat", "approve", self._task, tool, describe(tool, args, full=True), args))
         except ipc.CompanionError as exc:
             raise Refused(ALONE) from exc
+
+    def ask(self, question: str, options: list[str], several: bool = False) -> str:
+        """Mostra a pergunta no cartão do mascote e devolve a resposta do usuário."""
+        choices = list(dict.fromkeys(option.strip() for option in options if option.strip()))
+        if not question.strip() or len(choices) < 2:
+            raise Refused("Mande a pergunta e pelo menos duas opções diferentes. Para uma resposta livre, pergunte em texto.")
+        asked = [{"question": question.strip(), "options": [{"label": choice} for choice in choices], "multiSelect": several}]
+        try:
+            answers = self._call(self._log_dir(), "chat", "ask", self._task, asked)
+        except ipc.CompanionError as exc:
+            raise Refused(ALONE) from exc
+        return next(iter(answers.values()), "") if answers else UNANSWERED
 
     def listed(self) -> None:
         """Avisa o mascote de que o Hermes recebeu a lista de ferramentas."""

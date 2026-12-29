@@ -24,7 +24,7 @@ AUTO_ALLOW = {
     "screenshot", "screen_zoom", "screen_info", "cursor_position", "mouse_move", "mouse_scroll",
     "window_list", "window_focus", "process_list", "system_info", "speak", "speech_stop", "speech_voices",
     "gestures_start", "gestures_stop", "gestures_status", "gestures_wait",
-    "gesture_ask", "control_status", "wait", "mascot_show",
+    "gesture_ask", "ask_user", "control_status", "wait", "mascot_show",
     "screen_find", "screen_read", "wait_for", "file_search", "guide", "tasks_list",
     "hidden_screens",  # só fecha telas que a própria IA abriu
     "chats_list", "chats_read", "chats_search",  # só leem as conversas guardadas neste computador

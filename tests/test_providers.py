@@ -1421,6 +1421,16 @@ def test_chat_session() -> None:
         closed: list = []
         chat.question_requested.connect(lambda request_id, questions: asked.append((request_id, questions)))
         chat.question_closed.connect(closed.append)
+        got: list = []
+        other = threading.Thread(target=lambda: got.append(chat.ask_now([{"question": "Qual cor?", "options": []}])))
+        other.start()
+        pump(lambda: bool(asked))
+        chat.answer(asked[0][0], {"Qual cor?": "Verde"})
+        check("quem está noutra thread pergunta e recebe a resposta", pump(lambda: bool(got)) and got == [{"Qual cor?": "Verde"}]
+              and pump(lambda: bool(closed)), str(got))
+        other.join(5)
+        asked.clear()
+        closed.clear()
         for key in ("done", "text"):
             seen[key].clear()
         server.requests.clear()

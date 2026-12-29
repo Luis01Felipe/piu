@@ -316,11 +316,11 @@ def test_chat() -> None:
 
 # -------------------------------------------------------- aprovação no servidor ----
 async def _gate() -> None:
-    asked, allow = [], {"value": True}
+    asked, allow = [], {"value": True, "answer": {"Qual cor?": "Verde"}}
 
     def call(_logs, target, method, *args, **_kw):
         asked.append((target, method, args))
-        return allow["value"] if method == "approve" else True
+        return allow["answer"] if method == "ask" else allow["value"] if method == "approve" else True
 
     door = gate.Gate(lambda: str(TMP / "logs"), None, call)
     check("leitura não pergunta", await door.run("window_list", {}, _work("lista")) == "lista" and not asked)
@@ -333,6 +333,19 @@ async def _gate() -> None:
     except gate.Refused as exc:
         said = str(exc)
     check("com o não, a ação não roda", said == gate.DENIED, said)
+
+    asked.clear()
+    said = door.ask(" Qual cor? ", ["Azul", "Verde", "Verde", " "])
+    check("a pergunta com opções vai para o cartão do mascote, sem opção repetida nem vazia", said == "Verde" and asked == [
+        ("chat", "ask", (False, [{"question": "Qual cor?", "options": [{"label": "Azul"}, {"label": "Verde"}],
+                                  "multiSelect": False}]))], f"{said} {asked}")
+    allow["answer"] = None
+    check("sem resposta, a IA fica sabendo que não deve insistir", door.ask("Qual cor?", ["Azul", "Verde"]) == gate.UNANSWERED)
+    try:
+        said = door.ask("Qual cor?", ["Azul"])
+    except gate.Refused as exc:
+        said = str(exc)
+    check("com uma opção só não há o que escolher", "duas opções" in said and len(asked) == 2, said)
 
     gate.WAIT, wait = 0.3, gate.WAIT
     try:
@@ -376,6 +389,8 @@ async def _server() -> None:
         if (target, method) == ("chat", "approve"):
             asked.append(args)
             return False
+        if (target, method) == ("chat", "ask"):
+            return {args[1][0]["question"]: "Verde"}
         if (target, method) == ("chat", "tools_ready"):
             ready.set()
         return True
@@ -398,6 +413,18 @@ async def _server() -> None:
                       and not getattr(said, "is_error", getattr(said, "isError", False)) and len(asked) == 1, str(said))
                 guide = await session.call_tool("guide", {"topic": ""})
                 check("a leitura responde sem perguntar", "controlar-o-windows" in guide.content[0].text and len(asked) == 1)
+                said = await session.call_tool("ask_user", {"question": "Qual cor?", "options": ["Azul", "Verde"]})
+                check("a pergunta com opções devolve a escolha, sem pedir aprovação antes", said.content[0].text == "Verde"
+                      and len(asked) == 1, str(said))
+                said = await session.call_tool("ask_user", {"question": "Qual cor?", "options": ["Azul"]})
+                check("pergunta malfeita volta com o que falta", "duas opções" in said.content[0].text
+                      and "interno" not in said.content[0].text, str(said))
+        env["PIU_CHAT"] = base.TASK_CHAT
+        async with stdio_client(StdioServerParameters(command=server["command"], args=server["args"], env=env)) as (read, out):
+            async with ClientSession(read, out) as session:
+                await session.initialize()
+                names = [tool.name for tool in (await session.list_tools()).tools]
+                check("numa tarefa agendada não há a quem perguntar", "wait_result" in names and "ask_user" not in names)
     finally:
         mascot.close()
 

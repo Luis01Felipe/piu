@@ -5907,18 +5907,20 @@ class Companion(QWidget):
             if not box["done"].wait(10):
                 raise TimeoutError("o mascote está ocupado")
             return box["said"]
-        if target == "chat" and method in ("approve", "tools_ready"):
+        if target == "chat" and method in ("approve", "ask", "tools_ready"):
             return self._from_server(method, *args)
         raise ValueError(f"chamada desconhecida: {target}.{method}")
 
     def _from_server(self, method: str, task: bool, *args):
-        """O servidor do Piu que atende o Hermes: pergunta se pode fazer algo, ou avisa que está pronto (``gate.py``).
+        """O servidor do Piu que atende o Hermes: pede aprovação, faz uma pergunta ou avisa que está pronto (``gate.py``).
         ``task``: ele atende a tarefa que está rodando, e não o chat."""
         session = self.tasks.session if task else self.chat
         if session is None:
             return False
         if method == "approve":
             return session.approve_now(*args)
+        if method == "ask":
+            return session.ask_now(*args)
         session.tools_ready()
         return True
 

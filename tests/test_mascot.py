@@ -30,7 +30,7 @@ with open(os.environ["PIU_CONFIG"], "w", encoding="utf-8") as _fh:
 
 import mediapipe as mp  # noqa: E402
 import shiboken6  # noqa: E402
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, Signal  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, QTimer, Signal  # noqa: E402
 from PySide6.QtGui import QColor, QEnterEvent, QImage, QKeyEvent, QPainter, QTextCursor  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QWidget  # noqa: E402
@@ -2392,6 +2392,17 @@ def main() -> None:
     window._set_hermes_plugin(True)
     until(lambda: "recusou" in last_said())
     check("se o Hermes recusar, o motivo aparece na conversa", "O Hermes recusou." in window.chat_data["messages"][-1]["text"])
+
+    # O servidor do Piu, noutro processo, faz a pergunta pelo canal do mascote e espera o cartão ser respondido.
+    said: list = []
+    chat.ask_now = lambda questions: (chat.question_requested.emit(41, questions),
+                                      until(lambda: chat.answered and chat.answered[-1][0] == 41), chat.answered[-1][1])[-1]
+    cor = {"question": "Qual cor?", "options": [{"label": "Azul"}, {"label": "Verde"}], "multiSelect": False}
+    QTimer.singleShot(300, lambda: window._pick_option("Verde"))
+    said.append(window.handle_ipc("chat", "ask", (False, [cor]), {}))
+    check("a pergunta do Hermes abre o cartão e devolve a escolha", said == [{"Qual cor?": "Verde"}], str(said))
+    check("sem tarefa rodando, a pergunta de uma tarefa fica sem resposta",
+          not window.handle_ipc("chat", "ask", (True, [cor]), {}))
     plug.install, plug.uninstall, plug.status, module.find = real_install, real_uninstall, real_status, real_find
     shutil.rmtree(home, ignore_errors=True)  # o antivírus pode estar com um arquivo aberto
     chat.set_agent("")
